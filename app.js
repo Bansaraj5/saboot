@@ -10,8 +10,8 @@
     { key: 'product', name: 'Product, all sides', note: 'Open the packet, show the product from all sides, take a photo', use: 'Image of product received' },
   ];
   const DEFAULT_TEMPLATE =
-    'I have received a wrong return. Sub Order No: {sub_order}, Reverse AWB: {awb}, Packet ID: {packet_id}. ' +
-    'The returned packet contained {received} instead of the product I shipped. The packet was {state}. ' +
+    '{issue}. Sub Order No: {sub_order}, Reverse AWB: {awb}, Packet ID: {packet_id}. ' +
+    'Received: {received}. The packet was {state}. ' +
     'The complete unboxing video with the Packet ID visible is attached. Kindly approve the claim.';
   const MIME_CHOICES = [
     'video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4',
@@ -27,7 +27,7 @@
   // ---------- dom ----------
   const $ = (id) => document.getElementById(id);
   const el = {
-    tabs: document.querySelectorAll('.seg'),
+    tabs: document.querySelectorAll('.seg[data-view]'),
     accountAvatar: $('accountAvatar'), progressText: $('progressText'), progressBar: $('progressBar'),
     views: { record: $('view-record'), pending: $('view-pending'), settings: $('view-settings') },
     accountSelect: $('accountSelect'),
@@ -310,7 +310,7 @@
     track.addEventListener('ended', () => {
       el.cameraEmpty.hidden = false;
       el.cameraEmptyText.textContent = 'The camera disconnected. Check the cable or Iriun, then turn it on again.';
-      if (rec.active) setHint('The camera stopped, so this video is incomplete. Stop & save, then record again.', true);
+      if (rec.active) { rec.interrupted = true; setHint('The camera stopped, so this video is incomplete. Stop & save, then record again.', true); }
       updateButtons();
     });
   }
@@ -323,7 +323,7 @@
       if (d.deviceId === activeId) o.selected = true; el.cameraSelect.appendChild(o);
     });
   }
-  el.cameraStartBtn.addEventListener('click', () => startCamera(settings.cameraId));
+  el.cameraStartBtn.addEventListener('click', () => { if(rec.active) {toast('Save or cancel the interrupted recording first','err');return;} startCamera(settings.cameraId); });
   el.cameraSelect.addEventListener('change', () => {
     if (rec.active) { toast('You can’t switch cameras while recording', 'err'); el.cameraSelect.value = settings.cameraId; return; }
     settings.cameraId = el.cameraSelect.value; saveSettings(); startCamera(settings.cameraId);
@@ -370,9 +370,10 @@
 
   function updateButtons() {
     const awbOk = cleanCode(el.awb.value).length >= 6;
-    el.recordBtn.disabled = rec.active ? false : !(cameraLive() && awbOk);
-    el.photoBtn.disabled = !rec.active || rec.step >= STEPS.length;
-    el.saveBtn.disabled = !rec.active;
+    $('scanBtn').disabled = rec.active;
+    el.recordBtn.disabled = rec.saving ? true : rec.active ? false : !(cameraLive() && awbOk);
+    el.photoBtn.disabled = !!rec.saving || !rec.active || !cameraLive() || rec.step >= STEPS.length;
+    el.saveBtn.disabled = !rec.active || !!rec.saving;
     el.awb.readOnly = rec.active;
     if (!rec.active) {
       if (!cameraLive()) setHint('Turn on the camera first.');
@@ -414,13 +415,16 @@
   async function startRecording() {
     if (!cameraLive()) { toast('The camera is off', 'err'); return; }
     const awb = cleanCode(el.awb.value);
+    if (rec.active) return;
     if (awb.length < 6) { toast('That AWB looks too short', 'err'); return; }
     rec.mime = pickMime();
     if (!rec.mime) { toast('This browser can’t record video. Use Chrome.', 'err'); return; }
     rec.ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const existing=(await collectClaims()).list.find(c=>c.awb===awb && c.account===settings.current && c.recordedYmd===ymd(new Date()));
+    if(existing && !window.confirm('This AWB already has evidence today. Recording again may replace existing files. Continue?')) return;
     rec.awb = awb; el.awb.value = awb;
     rec.account = settings.current; rec.date = new Date();
-    rec.step = 0; rec.taken = {}; rec.chunks = [];
+    rec.step = 0; rec.taken = {}; rec.chunks = []; rec.interrupted = false;
     el.thumbs.innerHTML = '';
 
     const canvas = el.canvas;
@@ -456,6 +460,7 @@
   function tick() {
     const s = Math.floor((Date.now() - rec.startedAt) / 1000);
     el.recTime.textContent = `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+    $('liveSize').textContent = 'REC · ' + fmtSize(rec.chunks.reduce((n,c)=>n+c.size,0));
   }
 
   function stopRecorder() {
@@ -468,6 +473,8 @@
 
   function resetRecordingUi() {
     rec.active = false;
+    $('liveSize').textContent = 'Standby';
+    rec.recorder?.stream?.getTracks().forEach(t=>t.stop());
     cancelAnimationFrame(rec.raf); clearInterval(rec.timer);
     el.camera.classList.remove('is-recording');
     el.recBadge.hidden = true; el.stamp.hidden = true;
@@ -491,7 +498,7 @@
   }
 
   async function takePhoto() {
-    if (!rec.active || !cameraLive() || rec.step >= STEPS.length) return;
+    if (!rec.active || rec.saving || !cameraLive() || rec.step >= STEPS.length) return;
     const step = STEPS[rec.step];
     if (step.key === 'packet-id' && !el.packetId.value.trim()) {
       toast('Enter the Packet ID (or NA), then take the photo', 'err'); sound.error(); el.packetId.focus(); return;
@@ -552,13 +559,16 @@
   }
 
   async function saveClaim() {
-    if (!rec.active) return;
+    if (!rec.active || rec.saving) return;
+    if (!el.subOrder.value.trim()) { toast('Enter the sub order number first', 'err'); el.subOrder.focus(); return; }
+    if (rec.interrupted && !window.confirm('Camera disconnected. This recording is incomplete. Save the partial evidence anyway?')) return;
     const missing = STEPS.filter((s) => !rec.taken[s.key]).map((s) => s.name);
     if (missing.length && !window.confirm(`These photos are still missing: ${missing.join(', ')}. Save anyway?`)) return;
 
-    el.saveBtn.disabled = true; el.photoBtn.disabled = true;
+    rec.saving = true; el.saveBtn.disabled = true; el.photoBtn.disabled = true; el.recordBtn.disabled = true;
     await stopRecorder();
     const videoBlob = new Blob(rec.chunks, { type: rec.mime.split(';')[0] });
+    if (!videoBlob.size) { rec.saving=false; resetRecordingUi(); toast('No video was recorded. Please record again.', 'err'); return; }
     const date = rec.date;
     const folderName = `${rec.awb}_${ymd(date)}`;
     const deadline = new Date(date); deadline.setDate(deadline.getDate() + settings.deadline);
@@ -624,14 +634,16 @@
       where = 'Downloads (every file name starts with the AWB)';
     }
 
-    saveClaimToCloud({
+    const record = {
       awb: d.awb, account: d.account, subOrder: d.subOrder, packetId: d.packetId,
       issue: d.issue, state: d.state, received: d.received, description,
-      recordedYmd: ymd(date), recordedAt: date.toISOString(),
+      recordedYmd: ymd(date), recordedAt: date.toISOString(), incomplete: !!rec.interrupted || missing.length > 0,
       files: files.map((f) => f.name), savedTo: savedToFolder ? 'folder' : 'downloads',
       video: `${rec.quality.height}p ${rec.quality.mbps}Mbps ${rec.quality.fps}fps`,
-    });
-
+    };
+    saveLocalClaim(record);
+    saveClaimToCloud(record);
+    rec.saving = false;
     resetRecordingUi();
     sound.done();
     toast(`Saved ${rec.awb}`, 'ok');
@@ -676,6 +688,7 @@
       const z = document.createElement('span'); z.className = 'kit-file-size'; z.textContent = fmtSize(f.blob.size);
       li.append(n, u, z); el.kitFiles.appendChild(li);
     });
+    $('kitZip').onclick = async () => { try { $('kitZip').disabled=true; downloadBlob(await zipFiles(files), d.awb+'_claim.zip'); } catch (_) { toast('ZIP creation failed', 'err'); } finally { $('kitZip').disabled=false; } };
     el.kit.showModal();
   }
   function nextReturn() {
@@ -724,18 +737,22 @@
 
   async function collectClaims() {
     const folder = (await scanFolder().catch(() => null)) || [];
-    if (!cloud.user) return { list: folder, source: folderState === 'granted' ? 'folder' : 'none' };
-    const byId = new Map(cloud.claims.map((c) => [c.id, { ...c, cloud: true }]));
+    const local = readLocalClaims();
+    const byId = new Map(local.map(c => [c.id,c]));
+    if (cloud.user) cloud.claims.forEach(c => byId.set(c.id,{...byId.get(c.id),...c,cloud:true}));
     folder.forEach((f) => {
       const c = byId.get(f.id);
       if (c) { c.local = true; c.count = f.count; } else byId.set(f.id, f);
     });
-    return { list: [...byId.values()], source: 'cloud' };
+    return { list: [...byId.values()], source: cloud.user ? 'cloud' : (folderState === 'granted' || local.length ? 'folder' : 'none') };
   }
 
   function updateCounts(list) {
+    $('statToday').textContent = list.filter(c => c.recordedYmd === ymd(new Date())).length;
+    $('statDue').textContent = list.filter(c => c.status !== 'filed' && daysLeftFor(c.recordedYmd) <= 3).length;
     const pending = list.filter((c) => c.status !== 'filed').length;
     const filed = list.filter((c) => c.status === 'filed').length;
+    $('statPending').textContent=pending; $('statFiled').textContent=filed;
     el.countPending.textContent = pending || '';
     el.countFiled.textContent = filed || '';
     el.pendingCount.hidden = !pending; el.pendingCount.textContent = pending;
@@ -764,6 +781,7 @@
     }
 
     const shown = list
+      .filter(c => [c.awb,c.subOrder,c.account,c.issue].join(' ').toLowerCase().includes($('claimSearch').value.trim().toLowerCase()))
       .filter((c) => (claimFilter === 'filed' ? c.status === 'filed' : c.status !== 'filed'))
       .map((c) => ({ ...c, left: daysLeftFor(c.recordedYmd) }))
       .sort((a, b) => (claimFilter === 'filed' ? String(b.filedAt || '').localeCompare(String(a.filedAt || '')) : a.left - b.left));
@@ -794,7 +812,12 @@
       const [y, m, dd] = it.recordedYmd.split('-');
       const parts = [it.account, `returned ${dd}-${m}-${y}`];
       if (it.subOrder) parts.push(`Sub order ${it.subOrder}`);
+      if (it.incomplete) parts.push('Incomplete evidence');
       if (it.issue) parts.push(it.issue.replace(/^I have received /, '').replace(/^Item\/s are /, 'Items '));
+      if(it.ticketId) parts.push('Ticket '+it.ticketId);
+      if(it.outcome) parts.push(it.outcome);
+      if(Number(it.claimAmount)>0) parts.push('₹'+Number(it.claimAmount).toFixed(2)+' claimed');
+      if(Number(it.paidAmount)>0) parts.push('₹'+Number(it.paidAmount).toFixed(2)+' received');
       if (it.local && it.count) parts.push(`${it.count} files`);
       meta.textContent = parts.join(' · ');
       info.append(a, meta);
@@ -803,11 +826,13 @@
       const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'btn btn-small btn-outline'; copy.textContent = 'Copy AWB';
       copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(it.awb); toast('AWB copied', 'ok'); } catch (_) { /* ignore */ } });
       actions.appendChild(copy);
-      if (it.cloud) {
+      const details=document.createElement('button');details.type='button';details.className='btn btn-small btn-outline';details.textContent='Details';
+      details.onclick=()=>editClaim(it);actions.appendChild(details);
+      {
         const mark = document.createElement('button'); mark.type = 'button';
         mark.className = filed ? 'btn btn-small btn-outline' : 'btn btn-small btn-dark';
         mark.textContent = filed ? 'Move to pending' : 'Mark filed';
-        mark.addEventListener('click', () => setClaimStatus(it.id, filed ? 'pending' : 'filed'));
+        mark.addEventListener('click', () => { if(it.cloud) setClaimStatus(it.id, filed ? 'pending' : 'filed'); else { saveLocalClaim({...it,status:filed?'pending':'filed',filedAt:filed?null:new Date().toISOString()}); renderPending(); } });
         actions.appendChild(mark);
       }
       row.append(days, info, actions); el.pendingList.appendChild(row);
@@ -1020,6 +1045,74 @@
   }, true);
 
   window.addEventListener('beforeunload', (e) => { if (rec.active) { e.preventDefault(); e.returnValue = ''; } });
+
+  function editClaim(it){
+    const dlg=$('claimDetailsDialog'), form=$('claimDetailsForm');
+    const keys=['ticketId','outcome','claimAmount','paidAmount','rejectionReason'];
+    keys.forEach(k=>form.elements[k].value=it[k]??'');
+    $('claimDetailsTitle').textContent='Claim · '+it.awb;
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const fields=Object.fromEntries(keys.map(k=>[k,form.elements[k].value.trim()]));
+      fields.claimAmount=Number(fields.claimAmount)||0;fields.paidAmount=Number(fields.paidAmount)||0;
+      saveLocalClaim({...it,...fields});
+      if(it.cloud&&cloud.user){try{const {doc,updateDoc,serverTimestamp}=cloud.F;await updateDoc(doc(cloud.db,'users',cloud.user.uid,'claims',it.id),{...fields,updatedAt:serverTimestamp()})}catch{toast('Saved locally; cloud update failed','err')}}
+      dlg.close();renderPending();
+    };
+    dlg.showModal();
+  }
+  $('claimDetailsClose').onclick=()=>$('claimDetailsDialog').close();
+  // Local claim metadata remains available without sign-in. Media never enters this store.
+  const localKey = () => 'saboot.claims.v2.' + (cloud.user?.uid || 'device');
+  function readLocalClaims(){try{return JSON.parse(localStorage.getItem(localKey())||'[]')}catch{return []}}
+  function saveLocalClaim(record){
+    const id=record.id||claimId(record.account,record.awb,record.recordedYmd);
+    const rows=readLocalClaims(); const i=rows.findIndex(c=>c.id===id);
+    const item={status:'pending',...(i>=0?rows[i]:{}),...record,id};
+    if(i>=0) rows[i]=item; else rows.push(item);
+    try{localStorage.setItem(localKey(),JSON.stringify(rows))}catch{toast('Local claim index is full; evidence files are unaffected','err')}
+  }
+  $('claimSearch').addEventListener('input',renderPending);
+  $('claimExport').addEventListener('click',async()=>{
+    const {list}=await collectClaims();
+    const cell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"';
+    const keys=['awb','account','subOrder','packetId','issue','recordedYmd','status','filedAt','ticketId','outcome','claimAmount','paidAmount','rejectionReason'];
+    downloadBlob(new Blob(['\ufeff'+[keys.join(','),...list.map(c=>keys.map(k=>cell(c[k])).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'}),'saboot-claims.csv');
+  });
+  $('scanBtn').addEventListener('click',async()=>{
+    if(!cameraLive()){toast('Turn on the camera first','err');return}
+    if(!('BarcodeDetector' in window)){toast('Camera barcode scanning unsupported. Use a USB scanner or type the AWB.','err');el.awb.focus();return}
+    const btn=$('scanBtn');btn.disabled=true;btn.textContent='Scanning…';
+    try{
+      const formats=await BarcodeDetector.getSupportedFormats();
+      const detector=new BarcodeDetector({formats:formats.filter(f=>['code_128','code_39','ean_13','ean_8','itf','qr_code','data_matrix'].includes(f))});
+      const end=Date.now()+12000;
+      while(Date.now()<end && cameraLive()&&!rec.active){
+        const found=await detector.detect(el.video);
+        const value=found.map(x=>x.rawValue.trim()).find(v=>/^[A-Za-z0-9-]{6,40}$/.test(v));
+        if(value){el.awb.value=value;updateButtons();toast('Barcode read. Please verify the AWB.','ok');return}
+        await new Promise(r=>setTimeout(r,300));
+      }
+      toast('Barcode not found. Type or scan using a USB scanner.','err');
+    }catch{toast('Barcode scanning unavailable. Enter AWB manually.','err')}
+    finally{btn.textContent='Scan barcode';btn.disabled=rec.active}
+  });
+  // Standards-compliant ZIP (stored, no recompression or modification of evidence).
+  async function zipFiles(files){
+    const enc=new TextEncoder(); const parts=[],central=[]; let offset=0;
+    const table=Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
+    for(const f of files){
+      const name=enc.encode(f.name), data=new Uint8Array(await f.blob.arrayBuffer());
+      let crc=0xffffffff;for(const b of data)crc=table[(crc^b)&255]^(crc>>>8);crc=(crc^0xffffffff)>>>0;
+      const h=new Uint8Array(30+name.length),v=new DataView(h.buffer);
+      v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,name.length,true);h.set(name,30);
+      const c=new Uint8Array(46+name.length),w=new DataView(c.buffer);
+      w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,name.length,true);w.setUint32(42,offset,true);c.set(name,46);
+      parts.push(h,data);central.push(c);offset+=h.length+data.length;
+    }
+    const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,central.reduce((n,c)=>n+c.length,0),true);e.setUint32(16,offset,true);
+    return new Blob([...parts,...central,end],{type:'application/zip'});
+  }
 
   // ---------- boot ----------
   renderAccounts(); renderSteps(); updateButtons(); renderQuality();

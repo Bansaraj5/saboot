@@ -21,7 +21,7 @@
     </div>
     <nav class="segmented" role="tablist" aria-label="Sections">
       <button class="seg is-active" role="tab" data-view="record" aria-selected="true">Record</button>
-      <button class="seg" role="tab" data-view="pending" aria-selected="false">Pending <span class="seg-count" id="pendingCount" hidden></span></button>
+      <button class="seg" role="tab" data-view="pending" aria-selected="false">Claims <span class="seg-count" id="pendingCount" hidden></span></button>
       <button class="seg" role="tab" data-view="settings" aria-selected="false">Settings</button>
     </nav>
     <button class="btn btn-small btn-outline signin-btn" id="signInBtn" type="button" hidden>
@@ -48,7 +48,14 @@
   <main>
     <!-- RECORD -->
     <section class="view is-active" id="view-record" aria-label="Record">
-      <div class="stage-card">
+      <div class="workspace-head"><div><span class="eyebrow">EVIDENCE WORKSPACE · 2.0</span><h1>Return capture</h1><p>Record the parcel, capture four photos and create a claim kit.</p></div><span class="privacy-pill">● &nbsp; Media stays on this device</span></div>
+      <div class="stats-grid" aria-label="Claim overview">
+        <div class="metric"><span>Recorded today</span><strong id="statToday">0</strong><small>Return evidence</small></div>
+        <div class="metric"><span>Pending claims</span><strong id="statPending">0</strong><small>Ready to file</small></div>
+        <div class="metric urgent"><span>Due within 3 days</span><strong id="statDue">0</strong><small>Includes overdue</small></div>
+        <div class="metric complete"><span>Filed claims</span><strong id="statFiled">0</strong><small>Ticket submitted</small></div>
+      </div>
+      <div class="stage-card"><div class="stage-head"><div><span class="eyebrow">01 / CAMERA</span><h2>Live evidence</h2></div><span id="liveSize" class="privacy-pill">Standby</span></div>
         <div class="camera" id="camera">
           <video id="video" playsinline muted></video>
           <canvas id="canvas" hidden></canvas>
@@ -71,7 +78,7 @@
           <label class="awb-field">
             <span class="awb-label">Reverse AWB</span>
             <input id="awbInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scan or type">
-          </label>
+          </label><button class="btn btn-outline scan-btn" id="scanBtn" type="button">Scan barcode</button>
           <div class="dock-actions">
             <button class="btn btn-rec" id="recordBtn" type="button" disabled>
               <span class="btn-rec-dot"></span><span id="recordBtnText">Start recording</span>
@@ -126,6 +133,7 @@
                   <option value="I have received wrong return">Wrong return</option>
                   <option value="Item/s are missing in my return">Item missing</option>
                   <option value="I have received damaged return">Damaged return</option>
+                  <option value="I have received an empty packet">Empty packet</option>
                   <option value="I have received used product as return">Used product</option>
                 </select>
               </label>
@@ -154,6 +162,7 @@
           <button class="btn btn-small btn-outline" id="refreshPendingBtn" type="button">Refresh</button>
         </div>
       </div>
+      <div class="claim-toolbar"><input id="claimSearch" aria-label="Search claims" placeholder="Search AWB, sub order, account or issue"><button id="claimExport" class="btn btn-outline" type="button">Export CSV</button></div>
       <div class="pending-list" id="pendingList"></div>
     </section>
 
@@ -276,10 +285,21 @@
       </div>
     </div>
     <div class="kit-foot">
+      <button class="btn btn-outline" id="kitZip" type="button">Download ZIP</button>
       <button class="btn btn-rec" id="kitNext" type="button">Next return</button>
     </div>
   </dialog>
 
+  <dialog class="kit details-dialog" id="claimDetailsDialog" aria-labelledby="claimDetailsTitle">
+    <div class="kit-head"><h2 class="kit-title" id="claimDetailsTitle">Claim details</h2><button class="btn btn-outline btn-small" id="claimDetailsClose" type="button">Close</button></div>
+    <form id="claimDetailsForm" class="details-form">
+      <label class="field"><span class="field-label">Meesho ticket ID</span><input name="ticketId" placeholder="Enter ticket ID"></label>
+      <label class="field"><span class="field-label">Claim outcome</span><select name="outcome"><option value="">Not decided</option><option>Under review</option><option>Approved</option><option>Rejected</option><option>Paid</option></select></label>
+      <div class="field-row"><label class="field"><span class="field-label">Claim amount (₹)</span><input name="claimAmount" type="number" min="0" step="0.01"></label><label class="field"><span class="field-label">Paid amount (₹)</span><input name="paidAmount" type="number" min="0" step="0.01"></label></div>
+      <label class="field"><span class="field-label">Rejection reason / notes</span><textarea name="rejectionReason" rows="3"></textarea></label>
+      <button class="btn btn-primary" type="submit">Save claim details</button>
+    </form>
+  </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="firebase-config.js"></script>
