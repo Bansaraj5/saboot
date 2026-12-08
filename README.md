@@ -1,27 +1,29 @@
-# Saboot: Return claim का सबूत
+# Saboot: return claim evidence
 
-Meesho return claim के लिए unboxing video और photos बनाने का tool। ये सिर्फ़ browser (Chrome) में चलता है। कोई server नहीं है, और कोई video या photo कहीं upload नहीं होता। सारी files AWB number के नाम से सीधे आपके computer में save होती हैं।
+Saboot records unboxing videos and photos for Meesho return claims. It runs entirely in the browser (Chrome). There is no server, and no video or photo is ever uploaded. Every file is saved straight to your computer, named by the AWB number.
 
-## कैसे इस्तेमाल करें
+Live app: https://saboot-steel.vercel.app
 
-1. Chrome में tool का link खोलें।
-2. **Settings** में अपने Meesho accounts के नाम जोड़ें, और एक save folder चुनें (जैसे Documents/Saboot)।
-3. **Return Claim** tab में "Camera चालू करें" दबाएँ।
-4. ऊपर account चुनें, और return packet का reverse AWB scan करें या type करें।
-5. **Recording शुरू करें** दबाएँ। Recording सिर्फ़ आपके click करने पर शुरू होती है।
-6. Checklist के हिसाब से हर step पर **Photo लें** दबाएँ (या Space):
-   - Packet बिना खोले
-   - Packet ID (पहले Packet ID भरें)
+## How to use
+
+1. Open the app in Chrome.
+2. In **Settings**, add your Meesho account names and choose a save folder (for example Documents/Saboot).
+3. On the **Record** tab, click **Turn on camera**.
+4. Pick the account at the top, then scan or type the reverse AWB from the return packet.
+5. Click **Start recording**. Recording only starts when you click.
+6. Follow the checklist and click **Take photo** (or press Space) at each step:
+   - Sealed packet
+   - Packet ID (enter it first)
    - Reverse waybill
-   - Product हर तरफ़ से
-7. Packet की हालत, Issue और Sub Order भरें, फिर **Stop और Save** दबाएँ।
-8. Claim Kit खुलेगा। Meesho के "Raise a Ticket" form में हर field Copy करके डालें, और files उसी folder से upload करें।
-9. Claim डालने के बाद वो folder खुद delete कर दें।
+   - Product, all sides
+7. Fill in the packet condition, issue and sub order number, then click **Stop & save**.
+8. The claim kit opens. Copy each field into the Meesho "Raise a Ticket" form and upload the files from the folder.
+9. After filing the claim, delete that folder yourself.
 
-## Files कहाँ जाती हैं
+## Where files go
 
 ```
-<आपका folder> / <Account> / Returns / <AWB>_<तारीख> /
+<your folder> / <Account> / Returns / <AWB>_<date> /
     <AWB>_unboxing.mp4
     <AWB>_packet.jpg
     <AWB>_packet-id.jpg
@@ -30,12 +32,12 @@ Meesho return claim के लिए unboxing video और photos बनान�
     <AWB>_claim.txt
 ```
 
-Folder न चुना हो, या browser Chrome न हो, तो यही files Downloads में जाती हैं।
+Without a chosen folder, or in a browser other than Chrome or Edge, the same files go to Downloads.
 
-## Claims बाकी
+## Pending claims
 
-ये tab आपके folder को पढ़कर दिखाता है कि किन returns का claim बाकी है, और deadline में कितने दिन बचे हैं (deadline Settings में बदल सकते हैं)।
+The **Pending** tab reads your save folder and lists returns that still need a claim, with the days left before the deadline. You can change the deadline in Settings.
 
 ## Technical
 
-Plain HTML, CSS और JavaScript, बिना build step के। ये browser की इन सुविधाओं से चलता है: getUserMedia, MediaRecorder, Canvas (watermark), File System Access API (folder में save करना) और Web Audio (click की आवाज़)। किसी भी static hosting पर चल सकता है (Vercel, Cloudflare Pages, GitHub Pages)। Camera के लिए https ज़रूरी है।
+Plain HTML, CSS and JavaScript with no build step. It uses getUserMedia, MediaRecorder, Canvas (for the watermark), the File System Access API (to save into a folder) and Web Audio (for click sounds). It runs on any static host (Vercel, Cloudflare Pages, GitHub Pages). The camera needs https.

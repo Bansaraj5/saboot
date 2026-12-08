@@ -1,9 +1,9 @@
 {
-  "name": "Saboot: Return claim का सबूत",
+  "name": "Saboot: Return claim evidence",
   "short_name": "Saboot",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#EEF1F6",
-  "theme_color": "#2741B8",
+  "background_color": "#F3F4F7",
+  "theme_color": "#2F54EB",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

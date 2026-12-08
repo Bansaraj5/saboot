@@ -4,10 +4,10 @@
 
   // ---------- constants ----------
   const STEPS = [
-    { key: 'packet', name: 'Packet बिना खोले', note: 'Packet चारों तरफ़ घुमाकर दिखाएँ, फिर photo लें', use: 'Attachments' },
-    { key: 'packet-id', name: 'Packet ID', note: 'Barcode camera के पास लाएँ, Packet ID भरें, photo लें', use: 'Attachments' },
-    { key: 'waybill', name: 'Reverse waybill', note: 'Label साफ़ पढ़ा जाए, photo लें', use: 'Reverse Waybill' },
-    { key: 'product', name: 'Product हर तरफ़ से', note: 'Packet खोलें, product दिखाएँ, photo लें (एक से ज़्यादा भी)', use: 'Image of product received' },
+    { key: 'packet', name: 'Sealed packet', note: 'Turn the packet around on camera, then take a photo', use: 'Attachments' },
+    { key: 'packet-id', name: 'Packet ID', note: 'Hold the barcode close, enter the Packet ID, take a photo', use: 'Attachments' },
+    { key: 'waybill', name: 'Reverse waybill', note: 'Make the label readable, then take a photo', use: 'Reverse Waybill' },
+    { key: 'product', name: 'Product, all sides', note: 'Open the packet, show the product, take one or more photos', use: 'Image of product received' },
   ];
   const DEFAULT_TEMPLATE =
     'I have received a wrong return. Sub Order No: {sub_order}, Reverse AWB: {awb}, Packet ID: {packet_id}. ' +
@@ -22,7 +22,8 @@
   // ---------- dom ----------
   const $ = (id) => document.getElementById(id);
   const el = {
-    tabs: document.querySelectorAll('.tab'),
+    tabs: document.querySelectorAll('.seg'),
+    accountAvatar: $('accountAvatar'), progressText: $('progressText'), progressBar: $('progressBar'),
     views: { record: $('view-record'), pending: $('view-pending'), settings: $('view-settings') },
     accountSelect: $('accountSelect'),
     banner: $('folderBanner'), bannerText: $('folderBannerText'), bannerBtn: $('folderBannerBtn'),
@@ -146,7 +147,12 @@
   el.tabs.forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
 
   // ---------- accounts ----------
+  function renderAvatar() {
+    const n = (settings.current || 'A').trim();
+    el.accountAvatar.textContent = (n.match(/[A-Za-z0-9]/) || ['A'])[0].toUpperCase();
+  }
   function renderAccounts() {
+    renderAvatar();
     el.accountSelect.innerHTML = '';
     settings.accounts.forEach((a) => {
       const o = document.createElement('option'); o.value = a; o.textContent = a; if (a === settings.current) o.selected = true;
@@ -157,7 +163,7 @@
       const li = document.createElement('li');
       const span = document.createElement('span'); span.textContent = a; li.appendChild(span);
       if (settings.accounts.length > 1) {
-        const b = document.createElement('button'); b.type = 'button'; b.textContent = 'हटाएँ';
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Remove';
         b.addEventListener('click', () => {
           settings.accounts = settings.accounts.filter((x) => x !== a);
           if (settings.current === a) settings.current = settings.accounts[0];
@@ -169,16 +175,16 @@
     });
   }
   el.accountSelect.addEventListener('change', () => {
-    if (rec.active) { el.accountSelect.value = settings.current; toast('Recording के दौरान account नहीं बदल सकते', 'err'); return; }
-    settings.current = el.accountSelect.value; saveSettings();
+    if (rec.active) { el.accountSelect.value = settings.current; toast('You can’t change the account while recording', 'err'); return; }
+    settings.current = el.accountSelect.value; saveSettings(); renderAvatar();
   });
   el.accountForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const name = safeName(el.accountName.value);
     if (!el.accountName.value.trim()) return;
-    if (settings.accounts.includes(name)) { toast('ये account पहले से है', 'err'); return; }
+    if (settings.accounts.includes(name)) { toast('That account already exists', 'err'); return; }
     settings.accounts.push(name); settings.current = name; el.accountName.value = '';
-    saveSettings(); renderAccounts(); toast(`${name} जोड़ दिया`, 'ok');
+    saveSettings(); renderAccounts(); toast(`Added ${name}`, 'ok');
   });
 
   // ---------- folder (File System Access API) ----------
@@ -198,25 +204,25 @@
   function renderFolder() {
     if (folderState === 'unsupported') {
       el.banner.hidden = true;
-      el.folderText.textContent = 'ये browser सीधे folder में save नहीं कर सकता। Files Downloads में जाएँगी। Chrome में खोलें तो folder चुन सकेंगे।';
+      el.folderText.textContent = 'This browser can’t save straight to a folder, so files go to Downloads. Open Saboot in Chrome to choose a folder.';
       el.folderPickBtn.hidden = true; return;
     }
     if (folderState === 'granted') {
       el.banner.hidden = true;
-      el.folderText.textContent = `Files यहाँ save होंगी: ${rootDir.name} / <Account> / Returns / <AWB>_<तारीख>`;
-      el.folderPickBtn.textContent = 'Folder बदलें';
+      el.folderText.textContent = `Files are saved to ${rootDir.name} / <Account> / Returns / <AWB>_<date>`;
+      el.folderPickBtn.textContent = 'Change folder';
     } else if (folderState === 'prompt') {
       el.banner.hidden = false;
-      el.bannerText.textContent = `"${rootDir.name}" folder में save करने के लिए Chrome को फिर से permission चाहिए।`;
-      el.bannerBtn.textContent = 'Permission दें';
-      el.folderText.textContent = `Folder: ${rootDir.name} (permission बाकी)`;
-      el.folderPickBtn.textContent = 'Folder बदलें';
+      el.bannerText.textContent = `Chrome needs your permission again to save to "${rootDir.name}".`;
+      el.bannerBtn.textContent = 'Allow access';
+      el.folderText.textContent = `Folder: ${rootDir.name} (needs permission)`;
+      el.folderPickBtn.textContent = 'Change folder';
     } else {
       el.banner.hidden = false;
-      el.bannerText.textContent = 'Files AWB के नाम से अपने आप save हों, इसके लिए एक बार folder चुनें।';
-      el.bannerBtn.textContent = 'Folder चुनें';
-      el.folderText.textContent = 'अभी कोई folder नहीं चुना। चुने बिना files Downloads में जाएँगी।';
-      el.folderPickBtn.textContent = 'Folder चुनें';
+      el.bannerText.textContent = 'Choose a folder once, and every file saves there automatically, named by AWB.';
+      el.bannerBtn.textContent = 'Choose folder';
+      el.folderText.textContent = 'No folder chosen. Files will go to Downloads.';
+      el.folderPickBtn.textContent = 'Choose folder';
     }
   }
   async function pickFolder() {
@@ -224,15 +230,15 @@
       const dir = await window.showDirectoryPicker({ id: 'saboot', mode: 'readwrite', startIn: 'documents' });
       rootDir = dir; folderState = 'granted';
       await idb.set('rootDir', dir);
-      renderFolder(); toast(`Folder चुन लिया: ${dir.name}`, 'ok');
-    } catch (err) { if (err && err.name !== 'AbortError') toast('Folder नहीं चुना जा सका', 'err'); }
+      renderFolder(); toast(`Saving to ${dir.name}`, 'ok');
+    } catch (err) { if (err && err.name !== 'AbortError') toast('Couldn’t open that folder', 'err'); }
   }
   async function askPermission() {
     if (!rootDir) return pickFolder();
     try {
       const p = await rootDir.requestPermission({ mode: 'readwrite' });
       folderState = p === 'granted' ? 'granted' : 'prompt'; renderFolder();
-      if (p === 'granted') toast('Permission मिल गई', 'ok');
+      if (p === 'granted') toast('Access allowed', 'ok');
     } catch (_) { pickFolder(); }
   }
   el.bannerBtn.addEventListener('click', () => (folderState === 'prompt' ? askPermission() : pickFolder()));
@@ -253,7 +259,7 @@
   let stream = null;
   async function startCamera(deviceId) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      el.cameraEmptyText.textContent = 'ये browser camera नहीं खोल सकता। Chrome में https वाले link से खोलें।';
+      el.cameraEmptyText.textContent = 'This browser can’t open the camera. Open Saboot in Chrome from its https link.';
       return;
     }
     stopCamera();
@@ -264,8 +270,8 @@
     } catch (err) {
       if (deviceId) { settings.cameraId = ''; saveSettings(); return startCamera(''); }
       el.cameraEmptyText.textContent = err && err.name === 'NotAllowedError'
-        ? 'Camera की permission नहीं मिली। Address bar में camera icon दबाकर Allow करें, फिर दोबारा कोशिश करें।'
-        : 'कोई camera नहीं मिला। USB webcam लगाएँ या Iriun/iPhone camera चालू करें, फिर दोबारा कोशिश करें।';
+        ? 'Camera access is blocked. Click the camera icon in the address bar, choose Allow, then try again.'
+        : 'No camera found. Plug in a USB webcam or start Iriun / iPhone camera, then try again.';
       sound.error(); return;
     }
     el.video.srcObject = stream;
@@ -278,8 +284,8 @@
     updateButtons();
     track.addEventListener('ended', () => {
       el.cameraEmpty.hidden = false;
-      el.cameraEmptyText.textContent = 'Camera बंद हो गया। Cable या Iriun देखें, फिर दोबारा चालू करें।';
-      if (rec.active) setHint('Camera रुक गया, video अधूरा है। Stop और Save दबाएँ और दोबारा record करें।', true);
+      el.cameraEmptyText.textContent = 'The camera disconnected. Check the cable or Iriun, then turn it on again.';
+      if (rec.active) setHint('The camera stopped, so this video is incomplete. Stop & save, then record again.', true);
       updateButtons();
     });
   }
@@ -294,7 +300,7 @@
   }
   el.cameraStartBtn.addEventListener('click', () => startCamera(settings.cameraId));
   el.cameraSelect.addEventListener('change', () => {
-    if (rec.active) { toast('Recording के दौरान camera नहीं बदल सकते', 'err'); el.cameraSelect.value = settings.cameraId; return; }
+    if (rec.active) { toast('You can’t switch cameras while recording', 'err'); el.cameraSelect.value = settings.cameraId; return; }
     settings.cameraId = el.cameraSelect.value; saveSettings(); startCamera(settings.cameraId);
   });
   const cameraLive = () => !!(stream && stream.active && el.video.videoWidth);
@@ -342,9 +348,9 @@
     el.saveBtn.disabled = !rec.active;
     el.awb.readOnly = rec.active;
     if (!rec.active) {
-      if (!cameraLive()) setHint('पहले camera चालू करें।');
-      else if (!awbOk) setHint('Return packet का reverse AWB scan करें या type करें।');
-      else setHint('तैयार है। Packet camera के सामने रखें और "Recording शुरू करें" दबाएँ।');
+      if (!cameraLive()) setHint('Turn on the camera first.');
+      else if (!awbOk) setHint('Scan or type the reverse AWB from the return packet.');
+      else setHint('Ready. Put the packet in front of the camera and click Start recording.');
     }
   }
   el.awb.addEventListener('input', updateButtons);
@@ -364,14 +370,17 @@
       const note = document.createElement('div'); note.className = 'step-note'; note.textContent = s.note;
       body.append(n, note); li.appendChild(body); el.steps.appendChild(li);
     });
+    const done = Math.min(rec.step, 3) + (rec.productCount > 0 ? 1 : 0);
+    el.progressText.textContent = `${done} of ${STEPS.length}`;
+    el.progressBar.style.width = `${(done / STEPS.length) * 100}%`;
   }
 
   async function startRecording() {
-    if (!cameraLive()) { toast('Camera चालू नहीं है', 'err'); return; }
+    if (!cameraLive()) { toast('The camera is off', 'err'); return; }
     const awb = cleanCode(el.awb.value);
-    if (awb.length < 6) { toast('AWB सही नहीं लग रहा', 'err'); return; }
+    if (awb.length < 6) { toast('That AWB looks too short', 'err'); return; }
     rec.mime = pickMime();
-    if (!rec.mime) { toast('ये browser video record नहीं कर सकता। Chrome इस्तेमाल करें।', 'err'); return; }
+    if (!rec.mime) { toast('This browser can’t record video. Use Chrome.', 'err'); return; }
     rec.ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
     rec.awb = awb; el.awb.value = awb;
     rec.account = settings.current; rec.date = new Date();
@@ -386,7 +395,7 @@
     try {
       rec.recorder = new MediaRecorder(out, { mimeType: rec.mime, videoBitsPerSecond: 1_500_000 });
     } catch (_) {
-      cancelAnimationFrame(rec.raf); toast('Recording शुरू नहीं हो सकी', 'err'); sound.error(); return;
+      cancelAnimationFrame(rec.raf); toast('Recording couldn’t start', 'err'); sound.error(); return;
     }
     rec.recorder.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
     rec.recorder.start(1000);
@@ -400,9 +409,9 @@
     el.stampMeta.textContent = `${rec.account} · ${pad(rec.date.getDate())}-${pad(rec.date.getMonth() + 1)}-${rec.date.getFullYear()}`;
     // restart the stamp animation
     el.stamp.style.animation = 'none'; void el.stamp.offsetWidth; el.stamp.style.animation = '';
-    el.recordBtn.classList.add('is-recording'); el.recordBtnText.textContent = 'रद्द करें';
+    el.recordBtn.classList.add('is-recording'); el.recordBtnText.textContent = 'Cancel';
     renderSteps(); updateButtons();
-    setHint('Recording चल रही है। Checklist के हिसाब से हर step पर "Photo लें" दबाएँ (या Space)।');
+    setHint('Recording. Follow the checklist and take a photo at each step (or press Space).');
     el.photoBtn.focus();
   }
 
@@ -424,15 +433,15 @@
     cancelAnimationFrame(rec.raf); clearInterval(rec.timer);
     el.camera.classList.remove('is-recording');
     el.recBadge.hidden = true; el.stamp.hidden = true;
-    el.recordBtn.classList.remove('is-recording'); el.recordBtnText.textContent = 'Recording शुरू करें';
+    el.recordBtn.classList.remove('is-recording'); el.recordBtnText.textContent = 'Start recording';
     renderSteps(); updateButtons();
   }
 
   async function cancelRecording() {
-    if (!window.confirm('Recording रद्द करें? ये video और photos save नहीं होंगे।')) return;
+    if (!window.confirm('Cancel this recording? The video and photos will not be saved.')) return;
     await stopRecorder(); rec.chunks = [];
     rec.photos.forEach((p) => URL.revokeObjectURL(p.url)); rec.photos = []; el.thumbs.innerHTML = '';
-    resetRecordingUi(); sound.stop(); toast('Recording रद्द कर दी');
+    resetRecordingUi(); sound.stop(); toast('Recording cancelled');
   }
 
   el.recordBtn.addEventListener('click', () => (rec.active ? cancelRecording() : startRecording()));
@@ -442,12 +451,12 @@
     if (!rec.active || !cameraLive()) return;
     const step = STEPS[Math.min(rec.step, STEPS.length - 1)];
     if (step.key === 'packet-id' && !el.packetId.value.trim()) {
-      toast('Packet ID भरें (न हो तो NA), फिर photo लें', 'err'); sound.error(); el.packetId.focus(); return;
+      toast('Enter the Packet ID (or NA), then take the photo', 'err'); sound.error(); el.packetId.focus(); return;
     }
     const shot = document.createElement('canvas');
     drawFrame(shot, rec.awb, rec.account, cleanCode(el.packetId.value));
     const blob = await new Promise((r) => shot.toBlob(r, 'image/jpeg', 0.9));
-    if (!blob) { toast('Photo नहीं बन सकी', 'err'); return; }
+    if (!blob) { toast('Couldn’t take the photo', 'err'); return; }
     let label = step.key;
     if (step.key === 'product') { rec.productCount += 1; label = `product-${rec.productCount}`; }
     const name = `${rec.awb}_${label}.jpg`;
@@ -463,8 +472,8 @@
     renderSteps();
     const next = STEPS[Math.min(rec.step, STEPS.length - 1)];
     setHint(next.key === 'product' && rec.productCount > 0
-      ? 'और photo चाहिए तो फिर "Photo लें"। सब हो गया तो "Stop और Save" दबाएँ।'
-      : `अगला: ${next.name}। ${next.note}।`);
+      ? 'Take more product photos if you need them, then click Stop & save.'
+      : `Next: ${next.name}. ${next.note}.`);
     if (next.key === 'packet-id' && !el.packetId.value.trim()) el.packetId.focus();
   }
   function renderThumbs() {
@@ -501,7 +510,7 @@
   async function saveClaim() {
     if (!rec.active) return;
     const missing = STEPS.filter((s, i) => (s.key === 'product' ? rec.productCount === 0 : i >= rec.step)).map((s) => s.name);
-    if (missing.length && !window.confirm(`ये photos अभी बाकी हैं: ${missing.join(', ')}। फिर भी save करें?`)) return;
+    if (missing.length && !window.confirm(`These photos are still missing: ${missing.join(', ')}. Save anyway?`)) return;
 
     el.saveBtn.disabled = true; el.photoBtn.disabled = true;
     await stopRecorder();
@@ -527,12 +536,12 @@
       `Claim deadline: ${pad(deadline.getDate())}-${pad(deadline.getMonth() + 1)}-${deadline.getFullYear()} (${settings.deadline} days)`,
       '',
       `Issue: ${d.issue}`,
-      `Sub Order Number: ${d.subOrder || '(भरना बाकी)'}`,
+      `Sub Order Number: ${d.subOrder || '(not entered)'}`,
       `AWB Number: ${d.awb}`,
       `State of the packet: ${d.state}`,
       `Packet ID: ${d.packetId}`,
-      `Image of product received: ${product.map((p) => p.name).join(', ') || '(नहीं ली)'}`,
-      `Reverse Waybill: ${waybill ? waybill.name : '(नहीं ली)'}`,
+      `Image of product received: ${product.map((p) => p.name).join(', ') || '(not taken)'}`,
+      `Reverse Waybill: ${waybill ? waybill.name : '(not taken)'}`,
       `Unpacking Video: ${videoName}`,
       `Attachments: ${extras.map((p) => p.name).join(', ') || '-'}`,
       '',
@@ -547,7 +556,7 @@
       ...product.map((p) => ({ name: p.name, blob: p.blob, use: 'Image of product received' })),
       ...(waybill ? [{ name: waybill.name, blob: waybill.blob, use: 'Reverse Waybill' }] : []),
       ...extras.map((p) => ({ name: p.name, blob: p.blob, use: 'Attachments' })),
-      { name: `${rec.awb}_claim.txt`, blob: txtBlob, use: 'Fields और Description, copy के लिए' },
+      { name: `${rec.awb}_claim.txt`, blob: txtBlob, use: 'All fields and the description' },
     ];
 
     let where = '';
@@ -562,17 +571,17 @@
         savedToFolder = true;
       } catch (err) {
         console.error(err);
-        toast('Folder में save नहीं हुआ, files Downloads में भेज रहे हैं', 'err');
+        toast('Couldn’t save to the folder, sending files to Downloads', 'err');
       }
     }
     if (!savedToFolder) {
       for (const f of files) { downloadBlob(f.blob, f.name); await new Promise((r) => setTimeout(r, 350)); }
-      where = 'Downloads folder (हर file का नाम AWB से शुरू होता है)';
+      where = 'Downloads (every file name starts with the AWB)';
     }
 
     resetRecordingUi();
     sound.done();
-    toast(`Save हो गया: ${rec.awb}`, 'ok');
+    toast(`Saved ${rec.awb}`, 'ok');
     openKit(d, description, files, where);
     refreshPendingCount();
   }
@@ -595,15 +604,15 @@
       const box = document.createElement('div'); box.className = 'kit-field';
       const n = document.createElement('div'); n.className = 'kit-field-name'; n.textContent = name;
       const v = document.createElement('div'); v.className = 'kit-field-value' + (name === 'Description' ? ' is-long' : '');
-      v.textContent = value || '(खाली, Meesho पर खुद भरें)';
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-small btn-ghost'; b.textContent = 'Copy';
+      v.textContent = value || '(empty, fill it on Meesho)';
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-small btn-outline'; b.textContent = 'Copy';
       b.disabled = !value;
       b.addEventListener('click', async () => {
         try { await navigator.clipboard.writeText(value); box.classList.add('is-copied'); b.textContent = 'Copied'; }
-        catch (_) { toast('Copy नहीं हुआ, हाथ से select करें', 'err'); }
+        catch (_) { toast('Couldn’t copy. Select the text instead.', 'err'); }
       });
       box.append(n, v, b);
-      if (name === 'Description') { const c = document.createElement('div'); c.className = 'kit-count'; c.textContent = `${value.length} / 1000 अक्षर`; box.appendChild(c); }
+      if (name === 'Description') { const c = document.createElement('div'); c.className = 'kit-count'; c.textContent = `${value.length} / 1000 characters`; box.appendChild(c); }
       el.kitFields.appendChild(box);
     });
     el.kitFiles.innerHTML = '';
@@ -651,32 +660,32 @@
   }
   async function renderPending() {
     el.pendingList.innerHTML = '';
-    if (folderState === 'unsupported') { el.pendingList.innerHTML = '<div class="empty"><strong>ये list Chrome में चलती है</strong>इस browser में folder पढ़ा नहीं जा सकता।</div>'; return; }
+    if (folderState === 'unsupported') { el.pendingList.innerHTML = '<div class="empty"><strong>This list needs Chrome</strong>This browser can’t read folders.</div>'; return; }
     if (folderState !== 'granted') {
       const e = document.createElement('div'); e.className = 'empty';
-      e.innerHTML = '<strong>पहले save folder चुनें</strong>Folder चुनने के बाद यहाँ बाकी claims दिखेंगे।';
-      const b = document.createElement('button'); b.className = 'btn btn-small btn-ink'; b.type = 'button'; b.style.marginTop = '12px';
-      b.textContent = folderState === 'prompt' ? 'Permission दें' : 'Folder चुनें';
+      e.innerHTML = '<strong>Choose a save folder first</strong>Pending claims show up here once a folder is chosen.';
+      const b = document.createElement('button'); b.className = 'btn btn-small btn-dark'; b.type = 'button'; 
+      b.textContent = folderState === 'prompt' ? 'Allow access' : 'Choose folder';
       b.addEventListener('click', async () => { await (folderState === 'prompt' ? askPermission() : pickFolder()); renderPending(); });
       e.appendChild(b); el.pendingList.appendChild(e); return;
     }
     const items = await scanPending();
     if (!items || !items.length) {
-      el.pendingList.innerHTML = '<div class="empty"><strong>कोई claim बाकी नहीं</strong>नया return record करें तो यहाँ दिखेगा।</div>';
+      el.pendingList.innerHTML = '<div class="empty"><strong>No pending claims</strong>Record a return and it will show up here.</div>';
       setCount(0); return;
     }
     items.forEach((it) => {
       const row = document.createElement('div');
       row.className = 'pending-row ' + (it.left < 0 ? 'is-late' : it.left <= 1 ? 'is-urgent' : it.left <= 3 ? 'is-soon' : 'is-ok');
       const days = document.createElement('div'); days.className = 'days';
-      days.innerHTML = it.left < 0 ? `${-it.left}<small>दिन ऊपर हो गए</small>` : it.left === 0 ? 'आज<small>आख़िरी दिन</small>' : `${it.left}<small>दिन बचे</small>`;
+      days.innerHTML = it.left < 0 ? `${-it.left}<small>days late</small>` : it.left === 0 ? 'Today<small>last day</small>' : `${it.left}<small>${it.left === 1 ? 'day left' : 'days left'}</small>`;
       const info = document.createElement('div');
       const a = document.createElement('div'); a.className = 'pending-awb'; a.textContent = it.awb;
       const meta = document.createElement('div'); meta.className = 'pending-meta';
-      meta.textContent = `${it.account} · return ${pad(it.got.getDate())}-${pad(it.got.getMonth() + 1)} · ${it.count} files`;
+      meta.textContent = `${it.account} · returned ${pad(it.got.getDate())}-${pad(it.got.getMonth() + 1)} · ${it.count} files`;
       info.append(a, meta);
-      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn btn-small btn-ghost'; btn.textContent = 'AWB copy करें';
-      btn.addEventListener('click', async () => { try { await navigator.clipboard.writeText(it.awb); toast('AWB copy हो गया', 'ok'); } catch (_) { /* ignore */ } });
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn btn-small btn-outline'; btn.textContent = 'Copy AWB';
+      btn.addEventListener('click', async () => { try { await navigator.clipboard.writeText(it.awb); toast('AWB copied', 'ok'); } catch (_) { /* ignore */ } });
       row.append(days, info, btn); el.pendingList.appendChild(row);
     });
     setCount(items.length);

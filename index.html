@@ -1,51 +1,53 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Saboot · Return claim का सबूत</title>
-  <meta name="description" content="Meesho return claim के लिए unboxing video और photos, AWB के नाम से सीधे आपके computer में।">
-  <meta name="theme-color" content="#2741B8">
+  <title>Saboot · Return claim evidence</title>
+  <meta name="description" content="Record unboxing videos and photos for Meesho return claims. Files are saved to your computer, named by AWB.">
+  <meta name="theme-color" content="#2F54EB">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="5" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="8" y="8" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="16" cy="16" r="3.5" fill="currentColor"/></svg>
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8" fill="currentColor"/><rect x="8" y="8" width="16" height="16" rx="4" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="16" r="3.5" fill="#fff"/></svg>
       <span class="brand-name">Saboot</span>
     </div>
-    <nav class="tabs" role="tablist" aria-label="Sections">
-      <button class="tab is-active" role="tab" data-view="record" aria-selected="true">Return Claim</button>
-      <button class="tab" role="tab" data-view="pending" aria-selected="false">Claims बाकी <span class="tab-count" id="pendingCount" hidden></span></button>
-      <button class="tab" role="tab" data-view="settings" aria-selected="false">Settings</button>
+    <nav class="segmented" role="tablist" aria-label="Sections">
+      <button class="seg is-active" role="tab" data-view="record" aria-selected="true">Record</button>
+      <button class="seg" role="tab" data-view="pending" aria-selected="false">Pending <span class="seg-count" id="pendingCount" hidden></span></button>
+      <button class="seg" role="tab" data-view="settings" aria-selected="false">Settings</button>
     </nav>
     <label class="account-pick">
-      <span class="sr-only">Account</span>
+      <span class="account-avatar" id="accountAvatar" aria-hidden="true">A</span>
       <select id="accountSelect" aria-label="Meesho account"></select>
     </label>
   </header>
 
   <div class="banner" id="folderBanner" hidden>
-    <p id="folderBannerText">Files save करने के लिए folder चुनें।</p>
-    <button class="btn btn-small btn-ink" id="folderBannerBtn" type="button">Folder चुनें</button>
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h4l2 2h7A1.5 1.5 0 0 1 18 7.5v7a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 14.5z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    <p id="folderBannerText">Choose a folder to save files.</p>
+    <button class="btn btn-small btn-dark" id="folderBannerBtn" type="button">Choose folder</button>
   </div>
 
   <main>
     <!-- RECORD -->
-    <section class="view is-active" id="view-record" aria-label="Return Claim">
-      <div class="stage">
+    <section class="view is-active" id="view-record" aria-label="Record">
+      <div class="stage-card">
         <div class="camera" id="camera">
           <video id="video" playsinline muted></video>
           <canvas id="canvas" hidden></canvas>
           <div class="camera-empty" id="cameraEmpty">
-            <p class="camera-empty-title">Camera चालू नहीं है</p>
-            <p class="camera-empty-text" id="cameraEmptyText">नीचे "Camera चालू करें" दबाएँ। Chrome permission माँगे तो Allow करें।</p>
-            <button class="btn btn-ink" id="cameraStartBtn" type="button">Camera चालू करें</button>
+            <svg class="camera-empty-icon" viewBox="0 0 48 48" aria-hidden="true"><rect x="5" y="13" width="28" height="22" rx="5" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M33 21l10-6v18l-10-6z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>
+            <p class="camera-empty-title">Camera is off</p>
+            <p class="camera-empty-text" id="cameraEmptyText">Turn on the camera. If Chrome asks for permission, click Allow.</p>
+            <button class="btn btn-light" id="cameraStartBtn" type="button">Turn on camera</button>
           </div>
           <div class="rec-badge" id="recBadge" hidden><span class="rec-dot"></span><span id="recTime">00:00</span></div>
           <div class="stamp" id="stamp" hidden>
@@ -56,71 +58,84 @@
           <div class="flash" id="flash"></div>
         </div>
 
-        <div class="controls">
-          <label class="field field-awb">
-            <span class="field-label">Reverse AWB</span>
-            <input id="awbInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scan करें या type करें">
+        <div class="dock">
+          <label class="awb-field">
+            <span class="awb-label">Reverse AWB</span>
+            <input id="awbInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scan or type">
           </label>
-          <button class="btn btn-rec" id="recordBtn" type="button" disabled>
-            <span class="btn-rec-dot"></span><span id="recordBtnText">Recording शुरू करें</span>
-          </button>
-          <button class="btn btn-shutter" id="photoBtn" type="button" disabled>
-            Photo लें <kbd>Space</kbd>
-          </button>
-          <button class="btn btn-ghost" id="saveBtn" type="button" disabled>Stop और Save</button>
+          <div class="dock-actions">
+            <button class="btn btn-rec" id="recordBtn" type="button" disabled>
+              <span class="btn-rec-dot"></span><span id="recordBtnText">Start recording</span>
+            </button>
+            <button class="btn btn-primary" id="photoBtn" type="button" disabled>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h1.5l1.2-1.6A1 1 0 0 1 8.5 3h3a1 1 0 0 1 .8.4L13.5 5H15a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+              Take photo <kbd>Space</kbd>
+            </button>
+            <button class="btn btn-outline" id="saveBtn" type="button" disabled>Stop &amp; save</button>
+          </div>
         </div>
-        <p class="hint" id="hint">AWB डालें, फिर "Recording शुरू करें" दबाएँ।</p>
+        <p class="hint" id="hint">Enter the AWB, then click Start recording.</p>
+        <div class="thumbs" id="thumbs" aria-label="Photos taken"></div>
       </div>
 
       <aside class="side">
-        <h2 class="side-title">Checklist</h2>
-        <ol class="steps" id="steps"></ol>
-
-        <div class="side-fields">
-          <label class="field">
-            <span class="field-label">Packet ID</span>
-            <input id="packetIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="Scan करें, न हो तो NA">
-          </label>
-          <label class="field">
-            <span class="field-label">Sub Order Number</span>
-            <input id="subOrderInput" type="text" autocomplete="off" spellcheck="false" placeholder="Label से scan करें">
-          </label>
-          <div class="field-row">
-            <label class="field">
-              <span class="field-label">Packet की हालत</span>
-              <select id="stateSelect">
-                <option value="Intact">सही था (Intact)</option>
-                <option value="Torn / damaged">फटा था (Torn)</option>
-                <option value="Re-taped / tampered">Tape दोबारा लगी थी</option>
-              </select>
-            </label>
-            <label class="field">
-              <span class="field-label">Issue</span>
-              <select id="issueSelect">
-                <option value="I have received wrong return">Wrong return</option>
-                <option value="Item/s are missing in my return">Item missing</option>
-                <option value="I have received damaged return">Damaged return</option>
-                <option value="I have received used product as return">Used product</option>
-              </select>
-            </label>
+        <div class="card">
+          <div class="card-head">
+            <h2 class="card-title">Checklist</h2>
+            <span class="progress-text" id="progressText">0 of 4</span>
           </div>
-          <label class="field">
-            <span class="field-label">अंदर क्या निकला</span>
-            <input id="receivedInput" type="text" autocomplete="off" placeholder="जैसे: किसी और brand की कैंची">
-          </label>
+          <div class="progress" aria-hidden="true"><span class="progress-bar" id="progressBar"></span></div>
+          <ol class="steps" id="steps"></ol>
         </div>
 
-        <div class="thumbs" id="thumbs" aria-label="ली गई photos"></div>
+        <div class="card">
+          <h2 class="card-title">Claim details</h2>
+          <div class="fields">
+            <label class="field">
+              <span class="field-label">Packet ID</span>
+              <input id="packetIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="Scan, or NA if none">
+            </label>
+            <label class="field">
+              <span class="field-label">Sub order number</span>
+              <input id="subOrderInput" type="text" autocomplete="off" spellcheck="false" placeholder="Scan from the label">
+            </label>
+            <div class="field-row">
+              <label class="field">
+                <span class="field-label">Packet condition</span>
+                <select id="stateSelect">
+                  <option value="Intact">Intact</option>
+                  <option value="Torn / damaged">Torn / damaged</option>
+                  <option value="Re-taped / tampered">Re-taped / tampered</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="field-label">Issue</span>
+                <select id="issueSelect">
+                  <option value="I have received wrong return">Wrong return</option>
+                  <option value="Item/s are missing in my return">Item missing</option>
+                  <option value="I have received damaged return">Damaged return</option>
+                  <option value="I have received used product as return">Used product</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span class="field-label">What was inside</span>
+              <input id="receivedInput" type="text" autocomplete="off" placeholder="e.g. scissors from another brand">
+            </label>
+          </div>
+        </div>
       </aside>
     </section>
 
     <!-- PENDING -->
-    <section class="view" id="view-pending" aria-label="Claims बाकी" hidden>
+    <section class="view" id="view-pending" aria-label="Pending claims" hidden>
       <div class="page-head">
-        <h1 class="page-title">Claims बाकी</h1>
-        <button class="btn btn-small btn-ghost" id="refreshPendingBtn" type="button">फिर से देखें</button>
+        <div>
+          <h1 class="page-title">Pending claims</h1>
+          <p class="page-sub" id="pendingSub">Every return folder in your save folder shows here. Delete the folder after you file the claim and it disappears from this list.</p>
+        </div>
+        <button class="btn btn-small btn-outline" id="refreshPendingBtn" type="button">Refresh</button>
       </div>
-      <p class="page-sub" id="pendingSub">चुने हुए folder में जितने return folders हैं, वो यहाँ दिखते हैं। Claim डालकर folder delete करें, तो वो यहाँ से हट जाएगा।</p>
       <div class="pending-list" id="pendingList"></div>
     </section>
 
@@ -128,44 +143,44 @@
     <section class="view" id="view-settings" aria-label="Settings" hidden>
       <div class="page-head"><h1 class="page-title">Settings</h1></div>
       <div class="settings-grid">
-        <div class="setting">
-          <h2 class="setting-title">Meesho accounts</h2>
-          <p class="setting-text">हर account की files अलग folder में जाएँगी।</p>
+        <div class="card setting">
+          <h2 class="card-title">Meesho accounts</h2>
+          <p class="setting-text">Each account gets its own folder.</p>
           <ul class="account-list" id="accountList"></ul>
           <form class="inline-form" id="accountForm">
-            <input id="accountNameInput" type="text" placeholder="नया account, जैसे CartReal" maxlength="40" autocomplete="off">
-            <button class="btn btn-small btn-ink" type="submit">जोड़ें</button>
+            <input id="accountNameInput" type="text" placeholder="New account, e.g. CartReal" maxlength="40" autocomplete="off">
+            <button class="btn btn-small btn-dark" type="submit">Add</button>
           </form>
         </div>
 
-        <div class="setting">
-          <h2 class="setting-title">Save folder</h2>
-          <p class="setting-text" id="folderText">अभी कोई folder नहीं चुना। चुने बिना files Downloads में जाएँगी।</p>
-          <button class="btn btn-small btn-ink" id="folderPickBtn" type="button">Folder चुनें</button>
+        <div class="card setting">
+          <h2 class="card-title">Save folder</h2>
+          <p class="setting-text" id="folderText">No folder chosen. Files will go to Downloads.</p>
+          <button class="btn btn-small btn-dark" id="folderPickBtn" type="button">Choose folder</button>
         </div>
 
-        <div class="setting">
-          <h2 class="setting-title">Camera</h2>
+        <div class="card setting">
+          <h2 class="card-title">Camera</h2>
           <label class="field">
-            <span class="field-label">कौन सा camera</span>
-            <select id="cameraSelect"><option value="">पहले camera चालू करें</option></select>
+            <span class="field-label">Camera</span>
+            <select id="cameraSelect"><option value="">Turn on the camera first</option></select>
           </label>
-          <label class="check"><input type="checkbox" id="soundToggle" checked> Click की आवाज़</label>
+          <label class="switch"><input type="checkbox" id="soundToggle" checked><span class="switch-track"></span>Click sounds</label>
         </div>
 
-        <div class="setting">
-          <h2 class="setting-title">Claim deadline</h2>
+        <div class="card setting">
+          <h2 class="card-title">Claim deadline</h2>
           <label class="field">
-            <span class="field-label">Return मिलने के कितने दिन में claim</span>
+            <span class="field-label">Days after the return arrives</span>
             <input id="deadlineInput" type="number" min="1" max="60" value="7">
           </label>
         </div>
 
-        <div class="setting setting-wide">
-          <h2 class="setting-title">Description template</h2>
-          <p class="setting-text">ये शब्द अपने आप भरते हैं: {sub_order} {awb} {packet_id} {received} {state} {issue}</p>
-          <textarea id="templateInput" rows="5"></textarea>
-          <button class="btn btn-small btn-ghost" id="templateResetBtn" type="button">पहले वाला template</button>
+        <div class="card setting setting-wide">
+          <h2 class="card-title">Description template</h2>
+          <p class="setting-text">These fill in automatically: {sub_order} {awb} {packet_id} {received} {state} {issue}</p>
+          <textarea id="templateInput" rows="4"></textarea>
+          <button class="btn btn-small btn-outline" id="templateResetBtn" type="button">Restore default</button>
         </div>
       </div>
     </section>
@@ -174,22 +189,28 @@
   <!-- CLAIM KIT -->
   <dialog class="kit" id="kit" aria-labelledby="kitTitle">
     <div class="kit-head">
-      <div>
-        <h2 class="kit-title" id="kitTitle">Claim Kit</h2>
-        <p class="kit-sub" id="kitSub"></p>
+      <div class="kit-head-text">
+        <span class="kit-check" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5 10.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div>
+          <h2 class="kit-title" id="kitTitle">Saved. Here is your claim kit</h2>
+          <p class="kit-sub" id="kitSub"></p>
+        </div>
       </div>
-      <button class="btn btn-small btn-ghost" id="kitClose" type="button">बंद करें</button>
+      <button class="btn btn-small btn-outline" id="kitClose" type="button">Close</button>
     </div>
     <div class="kit-body">
-      <div class="kit-fields" id="kitFields"></div>
-      <div class="kit-files">
-        <h3 class="kit-h3">Upload के लिए files</h3>
+      <div>
+        <h3 class="kit-h3">Copy into the Meesho ticket form</h3>
+        <div class="kit-fields" id="kitFields"></div>
+      </div>
+      <div>
+        <h3 class="kit-h3">Files to upload</h3>
         <p class="kit-path" id="kitPath"></p>
         <ul class="kit-file-list" id="kitFiles"></ul>
       </div>
     </div>
     <div class="kit-foot">
-      <button class="btn btn-rec-outline" id="kitNext" type="button">अगला return</button>
+      <button class="btn btn-rec" id="kitNext" type="button">Next return</button>
     </div>
   </dialog>
 
