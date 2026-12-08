@@ -18,6 +18,11 @@
     'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm',
   ];
   const FS_SUPPORTED = 'showDirectoryPicker' in window;
+  const PRESETS = {
+    small: { height: 480, mbps: 0.6, fps: 24 },
+    standard: { height: 720, mbps: 1.5, fps: 30 },
+    high: { height: 1080, mbps: 3, fps: 30 },
+  };
 
   // ---------- dom ----------
   const $ = (id) => document.getElementById(id);
@@ -45,6 +50,9 @@
     kit: $('kit'), kitSub: $('kitSub'), kitFields: $('kitFields'), kitFiles: $('kitFiles'), kitPath: $('kitPath'),
     kitClose: $('kitClose'), kitNext: $('kitNext'),
     toast: $('toast'),
+    qualityChip: $('qualityChip'), qualityEstimate: $('qualityEstimate'), qualityCard: $('qualityCard'),
+    presets: document.querySelectorAll('.preset'), resSelect: $('resSelect'),
+    bitrateInput: $('bitrateInput'), bitrateValue: $('bitrateValue'), fpsSelect: $('fpsSelect'),
   };
 
   // ---------- settings ----------
@@ -60,7 +68,17 @@
       sound: s.sound !== false,
       deadline: Number(s.deadline) > 0 ? Number(s.deadline) : 7,
       template: typeof s.template === 'string' && s.template.trim() ? s.template : DEFAULT_TEMPLATE,
+      quality: normQuality(s.quality),
     };
+  }
+  function normQuality(q) {
+    const d = { preset: 'standard', ...PRESETS.standard };
+    if (!q || typeof q !== 'object') return d;
+    const height = [480, 720, 1080].includes(Number(q.height)) ? Number(q.height) : d.height;
+    const mbps = Math.min(5, Math.max(0.3, Number(q.mbps) || d.mbps));
+    const fps = [15, 24, 30].includes(Number(q.fps)) ? Number(q.fps) : d.fps;
+    const preset = ['small', 'standard', 'high', 'custom'].includes(q.preset) ? q.preset : 'custom';
+    return { preset, height, mbps: Math.round(mbps * 10) / 10, fps };
   }
   function saveSettings() {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) { /* private mode */ }
@@ -263,7 +281,7 @@
       return;
     }
     stopCamera();
-    const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+    const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
     if (deviceId) video.deviceId = { exact: deviceId };
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
@@ -306,8 +324,10 @@
   const cameraLive = () => !!(stream && stream.active && el.video.videoWidth);
 
   // ---------- watermark drawing ----------
-  function drawFrame(canvas, awb, account, packetId) {
-    const v = el.video, w = v.videoWidth, h = v.videoHeight;
+  function drawFrame(canvas, awb, account, packetId, targetH) {
+    const v = el.video;
+    let w = v.videoWidth, h = v.videoHeight;
+    if (targetH && h > targetH) { w = Math.round((w * targetH) / h / 2) * 2; h = targetH; }
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
     const c = canvas.getContext('2d');
@@ -397,12 +417,14 @@
     el.thumbs.innerHTML = '';
 
     const canvas = el.canvas;
-    drawFrame(canvas, rec.awb, rec.account, cleanCode(el.packetId.value));
-    const loop = () => { drawFrame(canvas, rec.awb, rec.account, cleanCode(el.packetId.value)); rec.raf = requestAnimationFrame(loop); };
+    const q = settings.quality;
+    rec.quality = { ...q };
+    drawFrame(canvas, rec.awb, rec.account, cleanCode(el.packetId.value), q.height);
+    const loop = () => { drawFrame(canvas, rec.awb, rec.account, cleanCode(el.packetId.value), q.height); rec.raf = requestAnimationFrame(loop); };
     rec.raf = requestAnimationFrame(loop);
-    const out = canvas.captureStream(30);
+    const out = canvas.captureStream(q.fps);
     try {
-      rec.recorder = new MediaRecorder(out, { mimeType: rec.mime, videoBitsPerSecond: 1_500_000 });
+      rec.recorder = new MediaRecorder(out, { mimeType: rec.mime, videoBitsPerSecond: Math.round(q.mbps * 1_000_000) });
     } catch (_) {
       cancelAnimationFrame(rec.raf); toast('Recording couldn’t start', 'err'); sound.error(); return;
     }
@@ -548,6 +570,7 @@
       'Saboot claim details',
       `Account: ${d.account}`,
       `Recorded: ${dmyhms(date)}`,
+      `Video: ${rec.quality.height}p, ${rec.quality.mbps} Mbps, ${rec.quality.fps} fps`,
       `Claim deadline: ${pad(deadline.getDate())}-${pad(deadline.getMonth() + 1)}-${deadline.getFullYear()} (${settings.deadline} days)`,
       '',
       `Issue: ${d.issue}`,
@@ -635,7 +658,8 @@
       const li = document.createElement('li');
       const n = document.createElement('span'); n.className = 'kit-file-name'; n.textContent = f.name;
       const u = document.createElement('span'); u.className = 'kit-file-use'; u.textContent = f.use;
-      li.append(n, u); el.kitFiles.appendChild(li);
+      const z = document.createElement('span'); z.className = 'kit-file-size'; z.textContent = fmtSize(f.blob.size);
+      li.append(n, u, z); el.kitFiles.appendChild(li);
     });
     el.kit.showModal();
   }
@@ -719,6 +743,45 @@
   el.template.addEventListener('change', () => { settings.template = el.template.value.trim() || DEFAULT_TEMPLATE; saveSettings(); });
   el.templateReset.addEventListener('click', () => { settings.template = DEFAULT_TEMPLATE; el.template.value = DEFAULT_TEMPLATE; saveSettings(); });
 
+  // ---------- video quality ----------
+  const fmtSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  const mbPerMin = (q) => Math.max(1, Math.round((q.mbps * 60) / 8 + 0.2));
+  function matchPreset(q) {
+    return Object.keys(PRESETS).find((k) => PRESETS[k].height === q.height && PRESETS[k].mbps === q.mbps && PRESETS[k].fps === q.fps) || 'custom';
+  }
+  function renderQuality() {
+    const q = settings.quality;
+    el.presets.forEach((b) => { const on = b.dataset.preset === q.preset; b.classList.toggle('is-active', on); b.setAttribute('aria-checked', on); });
+    el.resSelect.value = String(q.height);
+    el.bitrateInput.value = String(q.mbps);
+    el.bitrateValue.textContent = `${q.mbps.toFixed(1)} Mbps`;
+    el.fpsSelect.value = String(q.fps);
+    const mb = mbPerMin(q);
+    el.qualityEstimate.textContent = `About ${mb} MB per minute`;
+    el.qualityChip.textContent = `${q.height}p · about ${mb} MB/min`;
+  }
+  function setQuality(next) {
+    if (rec.active) { toast('You can’t change quality while recording', 'err'); renderQuality(); return; }
+    settings.quality = normQuality(next); saveSettings(); renderQuality();
+  }
+  el.presets.forEach((b) => b.addEventListener('click', () => {
+    const k = b.dataset.preset;
+    setQuality(k === 'custom' ? { ...settings.quality, preset: 'custom' } : { preset: k, ...PRESETS[k] });
+  }));
+  const fromControls = () => {
+    const q = { height: Number(el.resSelect.value), mbps: Math.round(Number(el.bitrateInput.value) * 10) / 10, fps: Number(el.fpsSelect.value) };
+    q.preset = matchPreset(q); return q;
+  };
+  el.resSelect.addEventListener('change', () => setQuality(fromControls()));
+  el.fpsSelect.addEventListener('change', () => setQuality(fromControls()));
+  el.bitrateInput.addEventListener('input', () => {
+    const v = Number(el.bitrateInput.value);
+    el.bitrateValue.textContent = `${v.toFixed(1)} Mbps`;
+    el.qualityEstimate.textContent = `About ${mbPerMin({ mbps: v })} MB per minute`;
+  });
+  el.bitrateInput.addEventListener('change', () => setQuality(fromControls()));
+  el.qualityChip.addEventListener('click', () => { showView('settings'); el.qualityCard.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+
   // click sound on every button press (photo/record have their own sounds)
   document.addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -729,7 +792,7 @@
   window.addEventListener('beforeunload', (e) => { if (rec.active) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- boot ----------
-  renderAccounts(); renderSteps(); updateButtons();
+  renderAccounts(); renderSteps(); updateButtons(); renderQuality();
   initFolder().then(refreshPendingCount);
   // start the camera on load only if permission was already given, so no surprise prompt
   if (navigator.permissions && navigator.permissions.query) {

@@ -1,5 +1,5 @@
 // Saboot service worker: keeps the app shell available offline. No user data is cached.
-const CACHE = 'saboot-v3';
+const CACHE = 'saboot-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'icon.svg', 'manifest.webmanifest'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -74,7 +74,10 @@
             <button class="btn btn-outline" id="saveBtn" type="button" disabled>Stop &amp; save</button>
           </div>
         </div>
-        <p class="hint" id="hint">Enter the AWB, then click Start recording.</p>
+        <div class="hint-row">
+          <p class="hint" id="hint">Enter the AWB, then click Start recording.</p>
+          <button class="quality-chip" id="qualityChip" type="button" title="Change video quality"></button>
+        </div>
         <div class="thumbs" id="thumbs" aria-label="Photos taken"></div>
       </div>
 
@@ -166,6 +169,42 @@
             <select id="cameraSelect"><option value="">Turn on the camera first</option></select>
           </label>
           <label class="switch"><input type="checkbox" id="soundToggle" checked><span class="switch-track"></span>Click sounds</label>
+        </div>
+
+        <div class="card setting setting-wide" id="qualityCard">
+          <div class="card-head">
+            <h2 class="card-title">Video quality</h2>
+            <span class="quality-estimate" id="qualityEstimate"></span>
+          </div>
+          <p class="setting-text">Higher quality looks sharper but makes bigger files. If Meesho rejects a video as too large, choose a smaller setting.</p>
+          <div class="preset-row" role="radiogroup" aria-label="Quality preset" id="presetRow">
+            <button class="preset" type="button" role="radio" data-preset="small"><strong>Small</strong><span>480p · smallest files</span></button>
+            <button class="preset" type="button" role="radio" data-preset="standard"><strong>Standard</strong><span>720p · recommended</span></button>
+            <button class="preset" type="button" role="radio" data-preset="high"><strong>High</strong><span>1080p · sharpest</span></button>
+            <button class="preset" type="button" role="radio" data-preset="custom"><strong>Custom</strong><span>Set it yourself</span></button>
+          </div>
+          <div class="quality-controls">
+            <label class="field">
+              <span class="field-label">Resolution</span>
+              <select id="resSelect">
+                <option value="480">480p (854 × 480)</option>
+                <option value="720">720p (1280 × 720)</option>
+                <option value="1080">1080p (1920 × 1080)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Bitrate <span class="field-value" id="bitrateValue"></span></span>
+              <input id="bitrateInput" type="range" min="0.3" max="5" step="0.1">
+            </label>
+            <label class="field">
+              <span class="field-label">Frame rate</span>
+              <select id="fpsSelect">
+                <option value="15">15 fps (smaller)</option>
+                <option value="24">24 fps</option>
+                <option value="30">30 fps (smoother)</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         <div class="card setting">

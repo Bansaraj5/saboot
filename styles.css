@@ -359,3 +359,35 @@ textarea { resize: vertical; line-height: 1.55; }
 }
 .step.is-clickable { cursor: pointer; }
 .step.is-clickable:hover:not(.is-current) { background: #F4F5F8; }
+
+/* ---------- video quality ---------- */
+.hint-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.quality-chip {
+  border: 1px solid var(--line-2); background: var(--surface); border-radius: 999px;
+  padding: 4px 12px; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--ink-2); cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.quality-chip:hover { border-color: var(--blue); color: var(--blue); }
+.quality-estimate { font-size: 13px; font-weight: 800; color: var(--blue); background: var(--blue-soft); padding: 3px 10px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.preset-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.preset {
+  display: grid; gap: 2px; text-align: left; cursor: pointer;
+  border: 1.5px solid var(--line-2); background: var(--surface); border-radius: var(--r-md); padding: 12px 14px;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+.preset strong { font-size: 15px; font-weight: 800; }
+.preset span { font-size: 12px; color: var(--muted); font-weight: 600; }
+.preset:hover { border-color: var(--ink-2); }
+.preset.is-active { border-color: var(--blue); background: var(--blue-soft); }
+.preset.is-active span { color: var(--blue); }
+.quality-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: end; }
+.field-value { color: var(--blue); font-variant-numeric: tabular-nums; }
+input[type="range"] { width: 100%; accent-color: var(--blue); padding: 8px 0; border: 0; box-shadow: none; }
+.kit-file-size { font-size: 12px; color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; }
+.kit-file-list li { grid-template-columns: 1fr auto; column-gap: 12px; align-items: center; }
+.kit-file-list .kit-file-use { grid-column: 1; }
+.kit-file-list .kit-file-size { grid-column: 2; grid-row: 1 / span 2; }
+@media (max-width: 760px) {
+  .preset-row { grid-template-columns: 1fr 1fr; }
+  .quality-controls { grid-template-columns: 1fr; }
+}
