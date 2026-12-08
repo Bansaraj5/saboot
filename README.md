@@ -28,7 +28,7 @@ Live app: https://saboot-steel.vercel.app
     <AWB>_packet.jpg
     <AWB>_packet-id.jpg
     <AWB>_waybill.jpg
-    <AWB>_product-1.jpg
+    <AWB>_product.jpg
     <AWB>_claim.txt
 ```
 

@@ -357,3 +357,5 @@ textarea { resize: vertical; line-height: 1.55; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.step.is-clickable { cursor: pointer; }
+.step.is-clickable:hover:not(.is-current) { background: #F4F5F8; }

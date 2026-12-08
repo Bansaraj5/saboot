@@ -7,7 +7,7 @@
     { key: 'packet', name: 'Sealed packet', note: 'Turn the packet around on camera, then take a photo', use: 'Attachments' },
     { key: 'packet-id', name: 'Packet ID', note: 'Hold the barcode close, enter the Packet ID, take a photo', use: 'Attachments' },
     { key: 'waybill', name: 'Reverse waybill', note: 'Make the label readable, then take a photo', use: 'Reverse Waybill' },
-    { key: 'product', name: 'Product, all sides', note: 'Open the packet, show the product, take one or more photos', use: 'Image of product received' },
+    { key: 'product', name: 'Product, all sides', note: 'Open the packet, show the product from all sides, take a photo', use: 'Image of product received' },
   ];
   const DEFAULT_TEMPLATE =
     'I have received a wrong return. Sub Order No: {sub_order}, Reverse AWB: {awb}, Packet ID: {packet_id}. ' +
@@ -332,7 +332,7 @@
     active: false, recorder: null, chunks: [], mime: '', ext: 'webm',
     startedAt: 0, timer: null, raf: 0,
     awb: '', account: '', date: null,
-    step: 0, photos: [], productCount: 0,
+    step: 0, taken: {},
   };
 
   function pickMime() {
@@ -344,7 +344,7 @@
   function updateButtons() {
     const awbOk = cleanCode(el.awb.value).length >= 6;
     el.recordBtn.disabled = rec.active ? false : !(cameraLive() && awbOk);
-    el.photoBtn.disabled = !rec.active;
+    el.photoBtn.disabled = !rec.active || rec.step >= STEPS.length;
     el.saveBtn.disabled = !rec.active;
     el.awb.readOnly = rec.active;
     if (!rec.active) {
@@ -358,19 +358,28 @@
     if (e.key === 'Enter') { e.preventDefault(); updateButtons(); if (!el.recordBtn.disabled) el.recordBtn.focus(); }
   });
 
+  const takenCount = () => STEPS.filter((x) => rec.taken[x.key]).length;
+  const firstMissing = () => { const i = STEPS.findIndex((x) => !rec.taken[x.key]); return i < 0 ? STEPS.length : i; };
+
   function renderSteps() {
     el.steps.innerHTML = '';
     STEPS.forEach((s, i) => {
       const li = document.createElement('li'); li.className = 'step';
       if (rec.active && i === rec.step) li.classList.add('is-current');
-      if (i < rec.step || (s.key === 'product' && rec.productCount > 0)) li.classList.add('is-done');
+      if (rec.taken[s.key]) li.classList.add('is-done');
+      if (rec.active) {
+        li.classList.add('is-clickable'); li.tabIndex = 0; li.setAttribute('role', 'button');
+        li.title = rec.taken[s.key] ? 'Click to retake this photo' : 'Click to take this photo next';
+        const pick = () => { rec.step = i; renderSteps(); updateButtons(); setHint(`${rec.taken[s.key] ? 'Retake' : 'Next'}: ${s.name}. ${s.note}.`); };
+        li.addEventListener('click', pick);
+        li.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pick(); } });
+      }
       const body = document.createElement('div');
-      const n = document.createElement('div'); n.className = 'step-name';
-      n.textContent = s.key === 'product' && rec.productCount > 0 ? `${s.name} (${rec.productCount})` : s.name;
+      const n = document.createElement('div'); n.className = 'step-name'; n.textContent = s.name;
       const note = document.createElement('div'); note.className = 'step-note'; note.textContent = s.note;
       body.append(n, note); li.appendChild(body); el.steps.appendChild(li);
     });
-    const done = Math.min(rec.step, 3) + (rec.productCount > 0 ? 1 : 0);
+    const done = takenCount();
     el.progressText.textContent = `${done} of ${STEPS.length}`;
     el.progressBar.style.width = `${(done / STEPS.length) * 100}%`;
   }
@@ -384,7 +393,7 @@
     rec.ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
     rec.awb = awb; el.awb.value = awb;
     rec.account = settings.current; rec.date = new Date();
-    rec.step = 0; rec.photos = []; rec.productCount = 0; rec.chunks = [];
+    rec.step = 0; rec.taken = {}; rec.chunks = [];
     el.thumbs.innerHTML = '';
 
     const canvas = el.canvas;
@@ -440,16 +449,21 @@
   async function cancelRecording() {
     if (!window.confirm('Cancel this recording? The video and photos will not be saved.')) return;
     await stopRecorder(); rec.chunks = [];
-    rec.photos.forEach((p) => URL.revokeObjectURL(p.url)); rec.photos = []; el.thumbs.innerHTML = '';
+    clearPhotos();
     resetRecordingUi(); sound.stop(); toast('Recording cancelled');
   }
 
   el.recordBtn.addEventListener('click', () => (rec.active ? cancelRecording() : startRecording()));
 
   // ---------- photos ----------
+  function clearPhotos() {
+    Object.values(rec.taken).forEach((p) => URL.revokeObjectURL(p.url));
+    rec.taken = {}; rec.step = 0; el.thumbs.innerHTML = '';
+  }
+
   async function takePhoto() {
-    if (!rec.active || !cameraLive()) return;
-    const step = STEPS[Math.min(rec.step, STEPS.length - 1)];
+    if (!rec.active || !cameraLive() || rec.step >= STEPS.length) return;
+    const step = STEPS[rec.step];
     if (step.key === 'packet-id' && !el.packetId.value.trim()) {
       toast('Enter the Packet ID (or NA), then take the photo', 'err'); sound.error(); el.packetId.focus(); return;
     }
@@ -457,31 +471,32 @@
     drawFrame(shot, rec.awb, rec.account, cleanCode(el.packetId.value));
     const blob = await new Promise((r) => shot.toBlob(r, 'image/jpeg', 0.9));
     if (!blob) { toast('Couldn’t take the photo', 'err'); return; }
-    let label = step.key;
-    if (step.key === 'product') { rec.productCount += 1; label = `product-${rec.productCount}`; }
-    const name = `${rec.awb}_${label}.jpg`;
-    // replace an earlier photo of the same step, if retaken
-    const old = rec.photos.findIndex((p) => p.name === name);
-    const photo = { name, label, use: step.use, blob, url: URL.createObjectURL(blob) };
-    if (old >= 0) { URL.revokeObjectURL(rec.photos[old].url); rec.photos[old] = photo; } else rec.photos.push(photo);
+    const retake = !!rec.taken[step.key];
+    if (retake) URL.revokeObjectURL(rec.taken[step.key].url);
+    rec.taken[step.key] = { name: `${rec.awb}_${step.key}.jpg`, label: step.key, use: step.use, blob, url: URL.createObjectURL(blob) };
 
     sound.shutter();
     el.flash.classList.remove('go'); void el.flash.offsetWidth; el.flash.classList.add('go');
+    if (retake) toast(`${step.name} photo replaced`);
     renderThumbs();
-    if (step.key !== 'product') rec.step += 1;
-    renderSteps();
-    const next = STEPS[Math.min(rec.step, STEPS.length - 1)];
-    setHint(next.key === 'product' && rec.productCount > 0
-      ? 'Take more product photos if you need them, then click Stop & save.'
-      : `Next: ${next.name}. ${next.note}.`);
-    if (next.key === 'packet-id' && !el.packetId.value.trim()) el.packetId.focus();
+    rec.step = firstMissing();
+    renderSteps(); updateButtons();
+    if (rec.step >= STEPS.length) {
+      setHint('All 4 photos taken. Click Stop & save, or click a step to retake its photo.');
+      el.saveBtn.focus();
+    } else {
+      const next = STEPS[rec.step];
+      setHint(`Next: ${next.name}. ${next.note}.`);
+      if (next.key === 'packet-id' && !el.packetId.value.trim()) el.packetId.focus();
+    }
   }
   function renderThumbs() {
     el.thumbs.innerHTML = '';
-    rec.photos.forEach((p) => {
+    STEPS.forEach((st) => {
+      const p = rec.taken[st.key]; if (!p) return;
       const f = document.createElement('figure'); f.className = 'thumb';
-      const img = document.createElement('img'); img.src = p.url; img.alt = p.label;
-      const cap = document.createElement('figcaption'); cap.textContent = p.label;
+      const img = document.createElement('img'); img.src = p.url; img.alt = st.name;
+      const cap = document.createElement('figcaption'); cap.textContent = st.name;
       f.append(img, cap); el.thumbs.appendChild(f);
     });
   }
@@ -509,7 +524,7 @@
 
   async function saveClaim() {
     if (!rec.active) return;
-    const missing = STEPS.filter((s, i) => (s.key === 'product' ? rec.productCount === 0 : i >= rec.step)).map((s) => s.name);
+    const missing = STEPS.filter((s) => !rec.taken[s.key]).map((s) => s.name);
     if (missing.length && !window.confirm(`These photos are still missing: ${missing.join(', ')}. Save anyway?`)) return;
 
     el.saveBtn.disabled = true; el.photoBtn.disabled = true;
@@ -525,9 +540,9 @@
     };
     const description = fillTemplate(d).slice(0, 1000);
     const videoName = `${rec.awb}_unboxing.${rec.ext}`;
-    const product = rec.photos.filter((p) => p.label.startsWith('product'));
-    const waybill = rec.photos.find((p) => p.label === 'waybill');
-    const extras = rec.photos.filter((p) => p.label === 'packet' || p.label === 'packet-id');
+    const product = rec.taken.product ? [rec.taken.product] : [];
+    const waybill = rec.taken.waybill;
+    const extras = [rec.taken.packet, rec.taken['packet-id']].filter(Boolean);
 
     const txt = [
       'Saboot claim details',
@@ -626,8 +641,7 @@
   }
   function nextReturn() {
     el.kit.close();
-    rec.photos.forEach((p) => URL.revokeObjectURL(p.url)); rec.photos = []; rec.productCount = 0; rec.step = 0;
-    el.thumbs.innerHTML = '';
+    clearPhotos();
     el.awb.value = ''; el.packetId.value = ''; el.subOrder.value = ''; el.received.value = '';
     el.state.selectedIndex = 0; el.issue.selectedIndex = 0;
     renderSteps(); updateButtons(); el.awb.focus();
