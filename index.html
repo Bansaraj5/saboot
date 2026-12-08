@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Saboot · Return claim evidence</title>
   <meta name="description" content="Record unboxing videos and photos for Meesho return claims. Files are saved to your computer, named by AWB.">
-  <meta name="theme-color" content="#2F54EB">
+  <meta name="theme-color" content="#080e19">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -13,15 +13,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body data-theme="dark">
   <header class="topbar">
     <div class="brand">
       <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8" fill="currentColor"/><rect x="8" y="8" width="16" height="16" rx="4" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="16" r="3.5" fill="#fff"/></svg>
-      <span class="brand-name">Saboot</span>
+      <span class="brand-name">SAB<span class="mint">OO</span>T <small>V3</small></span>
     </div>
     <nav class="segmented" role="tablist" aria-label="Sections">
       <button class="seg is-active" role="tab" data-view="record" aria-selected="true">Record</button>
       <button class="seg" role="tab" data-view="pending" aria-selected="false">Claims <span class="seg-count" id="pendingCount" hidden></span></button>
+      <button class="seg" role="tab" data-view="analytics" aria-selected="false">Analytics</button>
       <button class="seg" role="tab" data-view="settings" aria-selected="false">Settings</button>
     </nav>
     <button class="btn btn-small btn-outline signin-btn" id="signInBtn" type="button" hidden>
@@ -48,14 +49,14 @@
   <main>
     <!-- RECORD -->
     <section class="view is-active" id="view-record" aria-label="Record">
-      <div class="workspace-head"><div><span class="eyebrow">EVIDENCE WORKSPACE · 2.0</span><h1>Return capture</h1><p>Record the parcel, capture four photos and create a claim kit.</p></div><span class="privacy-pill">● &nbsp; Media stays on this device</span></div>
+      <div class="workspace-head"><div><span class="eyebrow">MISSION CONTROL / V3.0</span><h1>Evidence Command Center</h1><p>Record the parcel, capture four photos and create a claim kit.</p></div><span class="privacy-pill">● &nbsp; Media stays on this device</span></div>
       <div class="stats-grid" aria-label="Claim overview">
         <div class="metric"><span>Recorded today</span><strong id="statToday">0</strong><small>Return evidence</small></div>
         <div class="metric"><span>Pending claims</span><strong id="statPending">0</strong><small>Ready to file</small></div>
         <div class="metric urgent"><span>Due within 3 days</span><strong id="statDue">0</strong><small>Includes overdue</small></div>
         <div class="metric complete"><span>Filed claims</span><strong id="statFiled">0</strong><small>Ticket submitted</small></div>
       </div>
-      <div class="stage-card"><div class="stage-head"><div><span class="eyebrow">01 / CAMERA</span><h2>Live evidence</h2></div><span id="liveSize" class="privacy-pill">Standby</span></div>
+      <div class="stage-card"><div class="stage-head"><div><span class="eyebrow">01 / CAMERA</span><h2>Optical Capture</h2></div><div class="hud-actions"><span id="liveSize" class="privacy-pill">Standby</span><button class="btn btn-small btn-outline" id="focusBtn" type="button">Focus mode</button></div></div>
         <div class="camera" id="camera">
           <video id="video" playsinline muted></video>
           <canvas id="canvas" hidden></canvas>
@@ -71,14 +72,14 @@
             <span class="stamp-awb" id="stampAwb"></span>
             <span class="stamp-meta" id="stampMeta"></span>
           </div>
-          <div class="flash" id="flash"></div>
+          <div class="flash" id="flash"></div><div class="hud-overlay" aria-hidden="true"><i></i><i></i><i></i><i></i><span>CAM 01 / EVIDENCE</span><span id="hudQuality">720P</span></div>
         </div>
 
         <div class="dock">
           <label class="awb-field">
             <span class="awb-label">Reverse AWB</span>
             <input id="awbInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scan or type">
-          </label><button class="btn btn-outline scan-btn" id="scanBtn" type="button">Scan barcode</button>
+          </label><button class="btn btn-outline scan-btn" id="scanBtn" type="button">Scan barcode</button><button class="btn btn-outline scan-btn" id="ocrBtn" type="button">Read label</button>
           <div class="dock-actions">
             <button class="btn btn-rec" id="recordBtn" type="button" disabled>
               <span class="btn-rec-dot"></span><span id="recordBtnText">Start recording</span>
@@ -94,17 +95,17 @@
           <p class="hint" id="hint">Enter the AWB, then click Start recording.</p>
           <button class="quality-chip" id="qualityChip" type="button" title="Change video quality"></button>
         </div>
-        <div class="thumbs" id="thumbs" aria-label="Photos taken"></div>
+        <div id="recoveryBanner" class="recovery" hidden><strong>Interrupted recording recovered</strong><p>Partial video may not play. Download the original chunks and photos before starting again.</p><button id="recoverBtn" class="btn btn-outline" type="button">Download recovery ZIP</button> <button id="discardRecovery" class="btn btn-outline" type="button">Discard draft</button></div><div class="thumbs" id="thumbs" aria-label="Photos taken"></div>
       </div>
 
       <aside class="side">
         <div class="card">
           <div class="card-head">
-            <h2 class="card-title">Checklist</h2>
+            <h2 class="card-title">Evidence protocol</h2>
             <span class="progress-text" id="progressText">0 of 4</span>
           </div>
           <div class="progress" aria-hidden="true"><span class="progress-bar" id="progressBar"></span></div>
-          <ol class="steps" id="steps"></ol>
+          <ol class="steps" id="steps"></ol><p class="quality-note" id="photoQuality" aria-live="polite">Photo clarity check activates during capture.</p>
         </div>
 
         <div class="card">
@@ -166,10 +167,17 @@
       <div class="pending-list" id="pendingList"></div>
     </section>
 
+    <section class="view" id="view-analytics" aria-label="Analytics" hidden>
+      <div class="page-head"><div><span class="eyebrow">03 / INSIGHTS</span><h1 class="page-title">Recovery intelligence</h1><p class="page-sub">Based on saved claim records and manually entered payment details.</p></div><button class="btn btn-outline" id="analyticsRefresh">Refresh</button></div>
+      <div class="analytics-filter"><label class="field"><span class="field-label">Account</span><select id="analyticsAccount"><option value="">All accounts</option></select></label><label class="field"><span class="field-label">Month</span><input id="analyticsMonth" type="month"></label></div>
+      <div class="stats-grid analytics-stats"><div class="metric"><span>Total returns</span><strong id="aReturns">0</strong></div><div class="metric"><span>Filed</span><strong id="aFiled">0</strong></div><div class="metric"><span>Claimed</span><strong id="aClaimed">₹0</strong></div><div class="metric complete"><span>Recovered</span><strong id="aPaid">₹0</strong></div></div>
+      <div class="card analytics-card"><h2 class="card-title">Claim outcome</h2><div id="analyticsBars"></div></div>
+    </section>
     <!-- SETTINGS -->
     <section class="view" id="view-settings" aria-label="Settings" hidden>
       <div class="page-head"><h1 class="page-title">Settings</h1></div>
       <div class="settings-grid">
+        <div class="card setting"><h2 class="card-title">Appearance</h2><label class="field"><span class="field-label">Theme</span><select id="themeSelect"><option value="dark">Deep Space / Cyber Mint</option><option value="light">Ice White</option></select></label><p class="setting-text">Shortcuts: R start recording • Space capture • Ctrl/⌘ + Enter save • Esc exit focus.</p></div>
         <div class="card setting setting-wide cloud-card" id="cloudCard">
           <div class="card-head">
             <h2 class="card-title">Cloud sync</h2>
@@ -300,7 +308,8 @@
       <button class="btn btn-primary" type="submit">Save claim details</button>
     </form>
   </dialog>
-  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <dialog class="kit details-dialog" id="ocrDialog"><div class="kit-head"><h2 class="kit-title">Label text · verify manually</h2><button class="btn btn-outline" id="ocrClose">Close</button></div><div class="details-form"><label class="field"><span class="field-label">Detected text</span><textarea id="ocrText" rows="5" readonly></textarea></label><label class="field"><span class="field-label">Confirmed AWB</span><input id="ocrAwb" placeholder="Enter AWB from detected text"></label><button class="btn btn-primary" id="ocrApply">Apply AWB</button></div></dialog>
+  <div class="toast id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="firebase-config.js"></script>
   <script src="app.js"></script>

@@ -29,7 +29,7 @@
   const el = {
     tabs: document.querySelectorAll('.seg[data-view]'),
     accountAvatar: $('accountAvatar'), progressText: $('progressText'), progressBar: $('progressBar'),
-    views: { record: $('view-record'), pending: $('view-pending'), settings: $('view-settings') },
+    views: { record: $('view-record'), pending: $('view-pending'), settings: $('view-settings'), analytics: $('view-analytics') },
     accountSelect: $('accountSelect'),
     banner: $('folderBanner'), bannerText: $('folderBannerText'), bannerBtn: $('folderBannerBtn'),
     camera: $('camera'), video: $('video'), canvas: $('canvas'),
@@ -104,14 +104,14 @@
       const db = await this.open();
       return new Promise((res, rej) => {
         const t = db.transaction('kv').objectStore('kv').get(k);
-        t.onsuccess = () => res(t.result); t.onerror = () => rej(t.error);
+        t.onsuccess = () => {db.close();res(t.result)}; t.onerror = () => {db.close();rej(t.error)};
       });
     },
     async set(k, v) {
       const db = await this.open();
       return new Promise((res, rej) => {
-        const t = db.transaction('kv', 'readwrite').objectStore('kv').put(v, k);
-        t.onsuccess = () => res(); t.onerror = () => rej(t.error);
+        const tx=db.transaction('kv','readwrite'); tx.objectStore('kv').put(v,k);
+        tx.oncomplete=()=>{db.close();res()};tx.onerror=()=>{db.close();rej(tx.error)};tx.onabort=()=>{db.close();rej(tx.error)};
       });
     },
   };
@@ -165,9 +165,11 @@
   let currentView = 'record';
   function showView(name) {
     currentView = name;
+    if(name!=='record') document.body.classList.remove('focus-mode');
     el.tabs.forEach((t) => { const on = t.dataset.view === name; t.classList.toggle('is-active', on); t.setAttribute('aria-selected', on); });
     Object.entries(el.views).forEach(([k, v]) => { v.hidden = k !== name; v.classList.toggle('is-active', k === name); });
     if (name === 'pending') renderPending();
+    if(name === 'analytics') renderAnalytics();
   }
   el.tabs.forEach((t) => t.addEventListener('click', () => showView(t.dataset.view)));
 
@@ -415,12 +417,15 @@
   async function startRecording() {
     if (!cameraLive()) { toast('The camera is off', 'err'); return; }
     const awb = cleanCode(el.awb.value);
-    if (rec.active) return;
+    if (rec.active || rec.starting) return;
+    if ($('recoveryBanner').hidden === false) {toast('Download or discard the recovered draft first','err');return;}
     if (awb.length < 6) { toast('That AWB looks too short', 'err'); return; }
     rec.mime = pickMime();
     if (!rec.mime) { toast('This browser can’t record video. Use Chrome.', 'err'); return; }
     rec.ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
-    const existing=(await collectClaims()).list.find(c=>c.awb===awb && c.account===settings.current && c.recordedYmd===ymd(new Date()));
+    rec.starting=true;
+    const existing=(await collectClaims().catch(()=>({list:[]}))).list.find(c=>c.awb===awb && c.account===settings.current && c.recordedYmd===ymd(new Date()));
+    rec.starting=false;
     if(existing && !window.confirm('This AWB already has evidence today. Recording again may replace existing files. Continue?')) return;
     rec.awb = awb; el.awb.value = awb;
     rec.account = settings.current; rec.date = new Date();
@@ -439,9 +444,9 @@
     } catch (_) {
       cancelAnimationFrame(rec.raf); toast('Recording couldn’t start', 'err'); sound.error(); return;
     }
-    rec.recorder.ondataavailable = (e) => { if (e.data && e.data.size) rec.chunks.push(e.data); };
+    rec.recorder.ondataavailable = (e) => { if (e.data && e.data.size) {rec.chunks.push(e.data); if(rec.chunks.length%5===0) checkpoint();} };
     rec.recorder.start(1000);
-    rec.active = true; rec.startedAt = Date.now();
+    rec.active = true; rec.startedAt = Date.now(); checkpoint();
     rec.timer = setInterval(tick, 500); tick();
 
     sound.start();
@@ -484,7 +489,7 @@
 
   async function cancelRecording() {
     if (!window.confirm('Cancel this recording? The video and photos will not be saved.')) return;
-    await stopRecorder(); rec.chunks = [];
+    await stopRecorder(); await clearCheckpoint(); rec.chunks = [];
     clearPhotos();
     resetRecordingUi(); sound.stop(); toast('Recording cancelled');
   }
@@ -505,12 +510,15 @@
     }
     const shot = document.createElement('canvas');
     drawFrame(shot, rec.awb, rec.account, cleanCode(el.packetId.value));
+    const clarity=estimateClarity(shot);
+    const note=$('photoQuality');note.classList.toggle('warn',clarity<75);note.textContent=clarity<75?'Possible blur or low detail. Review and retake if needed.':'Photo detail check passed; visually verify label readability.';
     const blob = await new Promise((r) => shot.toBlob(r, 'image/jpeg', 0.9));
     if (!blob) { toast('Couldn’t take the photo', 'err'); return; }
     const retake = !!rec.taken[step.key];
     if (retake) URL.revokeObjectURL(rec.taken[step.key].url);
     rec.taken[step.key] = { name: `${rec.awb}_${step.key}.jpg`, label: step.key, use: step.use, blob, url: URL.createObjectURL(blob) };
 
+    checkpoint();
     sound.shutter();
     el.flash.classList.remove('go'); void el.flash.offsetWidth; el.flash.classList.add('go');
     if (retake) toast(`${step.name} photo replaced`);
@@ -643,6 +651,7 @@
     };
     saveLocalClaim(record);
     saveClaimToCloud(record);
+    await clearCheckpoint();
     rec.saving = false;
     resetRecordingUi();
     sound.done();
@@ -1013,6 +1022,7 @@
     el.fpsSelect.value = String(q.fps);
     const mb = mbPerMin(q);
     el.qualityEstimate.textContent = `About ${mb} MB per minute`;
+    $('hudQuality').textContent=q.height+'P / '+q.fps+' FPS';
     el.qualityChip.textContent = `${q.height}p · about ${mb} MB/min`;
   }
   function setQuality(next) {
@@ -1114,6 +1124,59 @@
     return new Blob([...parts,...central,end],{type:'application/zip'});
   }
 
+  // V3: workstation controls, on-device OCR when available, and local recovery.
+  const theme=$('themeSelect');
+  function applyTheme(v){document.body.dataset.theme=v;theme.value=v;try{localStorage.setItem('saboot.theme',v)}catch{}}
+  try{applyTheme(localStorage.getItem('saboot.theme')==='light'?'light':'dark')}catch{applyTheme('dark')}
+  theme.onchange=()=>applyTheme(theme.value);
+  function focusMode(on){document.body.classList.toggle('focus-mode',on);$('focusBtn').textContent=on?'Exit focus':'Focus mode';$('focusBtn').setAttribute('aria-pressed',String(on))}
+  $('focusBtn').onclick=()=>focusMode(!document.body.classList.contains('focus-mode'));
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape')focusMode(false);
+    if(e.repeat||currentView!=='record'||el.kit.open||$('claimDetailsDialog').open||$('ocrDialog').open)return;
+    if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&rec.active){e.preventDefault();saveClaim();return}
+    if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)||e.target?.isContentEditable)return;
+    if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!rec.active&&!el.recordBtn.disabled){e.preventDefault();startRecording()}
+  });
+  function estimateClarity(canvas){
+    const c=document.createElement('canvas');c.width=240;c.height=135;const ctx=c.getContext('2d',{willReadFrequently:true});
+    ctx.drawImage(canvas,0,0,c.width,c.height);const a=ctx.getImageData(5,5,230,115).data,w=230,h=115;
+    const g=new Float32Array(w*h);for(let i=0;i<g.length;i++)g[i]=.299*a[i*4]+.587*a[i*4+1]+.114*a[i*4+2];
+    let sum=0,sq=0,n=0;for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x,v=4*g[i]-g[i-1]-g[i+1]-g[i-w]-g[i+w];sum+=v;sq+=v*v;n++}
+    return sq/n-(sum/n)**2;
+  }
+  $('ocrBtn').onclick=async()=>{
+    if(!cameraLive()){toast('Turn on the camera first','err');return}
+    if(!('TextDetector' in window)){toast('Text OCR is not supported by this browser. Use barcode scan or enter label details manually.','err');return}
+    const b=$('ocrBtn');b.disabled=true;
+    try{const detector=new TextDetector();const lines=await detector.detect(el.video);
+      const text=lines.map(x=>x.rawValue).join('\n');if(!text){toast('No text detected. Move the label closer.','err');return}
+      $('ocrText').value=text;$('ocrDialog').showModal();
+    }catch{toast('Label reading unavailable. Enter details manually.','err')}finally{b.disabled=false}
+  };
+  $('ocrClose').onclick=()=>$('ocrDialog').close();
+  $('ocrApply').onclick=()=>{if(rec.active){toast('AWB cannot change during recording','err');return}const v=cleanCode($('ocrAwb').value);if(v.length<6){toast('Verify and enter a valid AWB','err');return}el.awb.value=v;updateButtons();$('ocrDialog').close()};
+  let draftWrite=Promise.resolve(),recovered=null,draftWarned=false;
+  function checkpoint(){
+    if(!rec.active||rec.saving)return;
+    const draft={awb:rec.awb,account:rec.account,at:rec.date.toISOString(),mime:rec.mime,ext:rec.ext,chunks:rec.chunks.slice(),photos:Object.values(rec.taken).map(({name,blob})=>({name,blob}))};
+    draftWrite=draftWrite.then(()=>idb.set('recovery-v3',draft)).catch(()=>{if(!draftWarned){draftWarned=true;toast('Recovery storage unavailable; save the recording normally','err')}});
+  }
+  async function clearCheckpoint(){await draftWrite;try{await idb.set('recovery-v3',null)}catch{}}
+  async function checkRecovery(){try{recovered=await idb.get('recovery-v3');if(recovered?.chunks?.length||recovered?.photos?.length)$('recoveryBanner').hidden=false}catch{}}
+  $('recoverBtn').onclick=async()=>{if(!recovered)return;try{const files=[...recovered.photos];if(recovered.chunks.length)files.push({name:recovered.awb+'_partial.'+recovered.ext,blob:new Blob(recovered.chunks,{type:recovered.mime.split(';')[0]})});files.push({name:'RECOVERY_README.txt',blob:new Blob(['Interrupted evidence. Video may be incomplete or unplayable. Account: '+recovered.account+' AWB: '+recovered.awb+' Started: '+recovered.at])});downloadBlob(await zipFiles(files),recovered.awb+'_recovery.zip');toast('Recovery ZIP prepared. Verify before discarding the draft.','ok')}catch{toast('Recovery download failed','err')}};
+  $('discardRecovery').onclick=async()=>{if(!confirm('Discard recovered draft? Make sure you downloaded any needed files.'))return;await clearCheckpoint();recovered=null;$('recoveryBanner').hidden=true};
+  async function renderAnalytics(){
+    const {list}=await collectClaims();const account=$('analyticsAccount'),previous=account.value;
+    account.replaceChildren(new Option('All accounts',''),...[...new Set([...settings.accounts,...list.map(c=>c.account)])].map(a=>new Option(a,a)));account.value=previous;
+    const month=$('analyticsMonth').value;const rows=list.filter(c=>(!account.value||c.account===account.value)&&(!month||c.recordedYmd?.startsWith(month)));
+    const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n);
+    $('aReturns').textContent=rows.length;$('aFiled').textContent=rows.filter(c=>c.status==='filed').length;
+    $('aClaimed').textContent=money(rows.reduce((n,c)=>n+(Number(c.claimAmount)||0),0));$('aPaid').textContent=money(rows.reduce((n,c)=>n+(Number(c.paidAmount)||0),0));
+    const bars=$('analyticsBars');bars.replaceChildren();for(const outcome of ['Not decided','Under review','Approved','Rejected','Paid']){const num=rows.filter(c=>(c.outcome||'Not decided')===outcome).length;const row=document.createElement('div');row.className='analytics-bar';const label=document.createElement('span');label.textContent=outcome;const track=document.createElement('div');track.className='analytics-track';const fill=document.createElement('span');fill.style.width=(rows.length?num/rows.length*100:0)+'%';track.append(fill);const amount=document.createElement('strong');amount.textContent=num;row.append(label,track,amount);bars.append(row)}
+  }
+  $('analyticsAccount').onchange=renderAnalytics;$('analyticsMonth').onchange=renderAnalytics;$('analyticsRefresh').onclick=renderAnalytics;
+  checkRecovery();
   // ---------- boot ----------
   renderAccounts(); renderSteps(); updateButtons(); renderQuality();
   initFolder().then(refreshPendingCount);
