@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Saboot · Return claim का सबूत</title>
+  <meta name="description" content="Meesho return claim के लिए unboxing video और photos, AWB के नाम से सीधे आपके computer में।">
+  <meta name="theme-color" content="#2741B8">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="5" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="8" y="8" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="16" cy="16" r="3.5" fill="currentColor"/></svg>
+      <span class="brand-name">Saboot</span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab is-active" role="tab" data-view="record" aria-selected="true">Return Claim</button>
+      <button class="tab" role="tab" data-view="pending" aria-selected="false">Claims बाकी <span class="tab-count" id="pendingCount" hidden></span></button>
+      <button class="tab" role="tab" data-view="settings" aria-selected="false">Settings</button>
+    </nav>
+    <label class="account-pick">
+      <span class="sr-only">Account</span>
+      <select id="accountSelect" aria-label="Meesho account"></select>
+    </label>
+  </header>
+
+  <div class="banner" id="folderBanner" hidden>
+    <p id="folderBannerText">Files save करने के लिए folder चुनें।</p>
+    <button class="btn btn-small btn-ink" id="folderBannerBtn" type="button">Folder चुनें</button>
+  </div>
+
+  <main>
+    <!-- RECORD -->
+    <section class="view is-active" id="view-record" aria-label="Return Claim">
+      <div class="stage">
+        <div class="camera" id="camera">
+          <video id="video" playsinline muted></video>
+          <canvas id="canvas" hidden></canvas>
+          <div class="camera-empty" id="cameraEmpty">
+            <p class="camera-empty-title">Camera चालू नहीं है</p>
+            <p class="camera-empty-text" id="cameraEmptyText">नीचे "Camera चालू करें" दबाएँ। Chrome permission माँगे तो Allow करें।</p>
+            <button class="btn btn-ink" id="cameraStartBtn" type="button">Camera चालू करें</button>
+          </div>
+          <div class="rec-badge" id="recBadge" hidden><span class="rec-dot"></span><span id="recTime">00:00</span></div>
+          <div class="stamp" id="stamp" hidden>
+            <span class="stamp-label">AWB</span>
+            <span class="stamp-awb" id="stampAwb"></span>
+            <span class="stamp-meta" id="stampMeta"></span>
+          </div>
+          <div class="flash" id="flash"></div>
+        </div>
+
+        <div class="controls">
+          <label class="field field-awb">
+            <span class="field-label">Reverse AWB</span>
+            <input id="awbInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scan करें या type करें">
+          </label>
+          <button class="btn btn-rec" id="recordBtn" type="button" disabled>
+            <span class="btn-rec-dot"></span><span id="recordBtnText">Recording शुरू करें</span>
+          </button>
+          <button class="btn btn-shutter" id="photoBtn" type="button" disabled>
+            Photo लें <kbd>Space</kbd>
+          </button>
+          <button class="btn btn-ghost" id="saveBtn" type="button" disabled>Stop और Save</button>
+        </div>
+        <p class="hint" id="hint">AWB डालें, फिर "Recording शुरू करें" दबाएँ।</p>
+      </div>
+
+      <aside class="side">
+        <h2 class="side-title">Checklist</h2>
+        <ol class="steps" id="steps"></ol>
+
+        <div class="side-fields">
+          <label class="field">
+            <span class="field-label">Packet ID</span>
+            <input id="packetIdInput" type="text" autocomplete="off" spellcheck="false" placeholder="Scan करें, न हो तो NA">
+          </label>
+          <label class="field">
+            <span class="field-label">Sub Order Number</span>
+            <input id="subOrderInput" type="text" autocomplete="off" spellcheck="false" placeholder="Label से scan करें">
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">Packet की हालत</span>
+              <select id="stateSelect">
+                <option value="Intact">सही था (Intact)</option>
+                <option value="Torn / damaged">फटा था (Torn)</option>
+                <option value="Re-taped / tampered">Tape दोबारा लगी थी</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Issue</span>
+              <select id="issueSelect">
+                <option value="I have received wrong return">Wrong return</option>
+                <option value="Item/s are missing in my return">Item missing</option>
+                <option value="I have received damaged return">Damaged return</option>
+                <option value="I have received used product as return">Used product</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">अंदर क्या निकला</span>
+            <input id="receivedInput" type="text" autocomplete="off" placeholder="जैसे: किसी और brand की कैंची">
+          </label>
+        </div>
+
+        <div class="thumbs" id="thumbs" aria-label="ली गई photos"></div>
+      </aside>
+    </section>
+
+    <!-- PENDING -->
+    <section class="view" id="view-pending" aria-label="Claims बाकी" hidden>
+      <div class="page-head">
+        <h1 class="page-title">Claims बाकी</h1>
+        <button class="btn btn-small btn-ghost" id="refreshPendingBtn" type="button">फिर से देखें</button>
+      </div>
+      <p class="page-sub" id="pendingSub">चुने हुए folder में जितने return folders हैं, वो यहाँ दिखते हैं। Claim डालकर folder delete करें, तो वो यहाँ से हट जाएगा।</p>
+      <div class="pending-list" id="pendingList"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings" aria-label="Settings" hidden>
+      <div class="page-head"><h1 class="page-title">Settings</h1></div>
+      <div class="settings-grid">
+        <div class="setting">
+          <h2 class="setting-title">Meesho accounts</h2>
+          <p class="setting-text">हर account की files अलग folder में जाएँगी।</p>
+          <ul class="account-list" id="accountList"></ul>
+          <form class="inline-form" id="accountForm">
+            <input id="accountNameInput" type="text" placeholder="नया account, जैसे CartReal" maxlength="40" autocomplete="off">
+            <button class="btn btn-small btn-ink" type="submit">जोड़ें</button>
+          </form>
+        </div>
+
+        <div class="setting">
+          <h2 class="setting-title">Save folder</h2>
+          <p class="setting-text" id="folderText">अभी कोई folder नहीं चुना। चुने बिना files Downloads में जाएँगी।</p>
+          <button class="btn btn-small btn-ink" id="folderPickBtn" type="button">Folder चुनें</button>
+        </div>
+
+        <div class="setting">
+          <h2 class="setting-title">Camera</h2>
+          <label class="field">
+            <span class="field-label">कौन सा camera</span>
+            <select id="cameraSelect"><option value="">पहले camera चालू करें</option></select>
+          </label>
+          <label class="check"><input type="checkbox" id="soundToggle" checked> Click की आवाज़</label>
+        </div>
+
+        <div class="setting">
+          <h2 class="setting-title">Claim deadline</h2>
+          <label class="field">
+            <span class="field-label">Return मिलने के कितने दिन में claim</span>
+            <input id="deadlineInput" type="number" min="1" max="60" value="7">
+          </label>
+        </div>
+
+        <div class="setting setting-wide">
+          <h2 class="setting-title">Description template</h2>
+          <p class="setting-text">ये शब्द अपने आप भरते हैं: {sub_order} {awb} {packet_id} {received} {state} {issue}</p>
+          <textarea id="templateInput" rows="5"></textarea>
+          <button class="btn btn-small btn-ghost" id="templateResetBtn" type="button">पहले वाला template</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- CLAIM KIT -->
+  <dialog class="kit" id="kit" aria-labelledby="kitTitle">
+    <div class="kit-head">
+      <div>
+        <h2 class="kit-title" id="kitTitle">Claim Kit</h2>
+        <p class="kit-sub" id="kitSub"></p>
+      </div>
+      <button class="btn btn-small btn-ghost" id="kitClose" type="button">बंद करें</button>
+    </div>
+    <div class="kit-body">
+      <div class="kit-fields" id="kitFields"></div>
+      <div class="kit-files">
+        <h3 class="kit-h3">Upload के लिए files</h3>
+        <p class="kit-path" id="kitPath"></p>
+        <ul class="kit-file-list" id="kitFiles"></ul>
+      </div>
+    </div>
+    <div class="kit-foot">
+      <button class="btn btn-rec-outline" id="kitNext" type="button">अगला return</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
