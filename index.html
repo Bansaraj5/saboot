@@ -24,6 +24,15 @@
       <button class="seg" role="tab" data-view="pending" aria-selected="false">Pending <span class="seg-count" id="pendingCount" hidden></span></button>
       <button class="seg" role="tab" data-view="settings" aria-selected="false">Settings</button>
     </nav>
+    <button class="btn btn-small btn-outline signin-btn" id="signInBtn" type="button" hidden>
+      <svg viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.6 9.2c0-.6-.1-1.2-.2-1.8H9v3.4h4.8a4.1 4.1 0 0 1-1.8 2.7v2.2h2.9c1.7-1.6 2.7-3.9 2.7-6.5z"/><path fill="#34A853" d="M9 18c2.4 0 4.5-.8 6-2.2l-2.9-2.2c-.8.5-1.8.9-3.1.9-2.4 0-4.4-1.6-5.1-3.8H.9v2.3A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.9 10.7a5.4 5.4 0 0 1 0-3.4V5H.9a9 9 0 0 0 0 8z"/><path fill="#EA4335" d="M9 3.6c1.3 0 2.5.5 3.4 1.4l2.6-2.6A9 9 0 0 0 .9 5l3 2.3C4.6 5.2 6.6 3.6 9 3.6z"/></svg>
+      Sign in
+    </button>
+    <button class="user-chip" id="userChip" type="button" title="Cloud sync is on" hidden>
+      <img id="userPhoto" alt="" referrerpolicy="no-referrer">
+      <span class="user-initial" id="userInitial"></span>
+      <span class="sync-dot" aria-hidden="true"></span>
+    </button>
     <label class="account-pick">
       <span class="account-avatar" id="accountAvatar" aria-hidden="true">A</span>
       <select id="accountSelect" aria-label="Meesho account"></select>
@@ -134,10 +143,16 @@
     <section class="view" id="view-pending" aria-label="Pending claims" hidden>
       <div class="page-head">
         <div>
-          <h1 class="page-title">Pending claims</h1>
-          <p class="page-sub" id="pendingSub">Every return folder in your save folder shows here. Delete the folder after you file the claim and it disappears from this list.</p>
+          <h1 class="page-title">Claims</h1>
+          <p class="page-sub" id="pendingSub"></p>
         </div>
-        <button class="btn btn-small btn-outline" id="refreshPendingBtn" type="button">Refresh</button>
+        <div class="page-actions">
+          <nav class="segmented segmented-small" id="pendingFilter" aria-label="Claim status">
+            <button class="seg is-active" type="button" data-filter="pending">Pending <span class="seg-num" id="countPending"></span></button>
+            <button class="seg" type="button" data-filter="filed">Filed <span class="seg-num" id="countFiled"></span></button>
+          </nav>
+          <button class="btn btn-small btn-outline" id="refreshPendingBtn" type="button">Refresh</button>
+        </div>
       </div>
       <div class="pending-list" id="pendingList"></div>
     </section>
@@ -146,6 +161,18 @@
     <section class="view" id="view-settings" aria-label="Settings" hidden>
       <div class="page-head"><h1 class="page-title">Settings</h1></div>
       <div class="settings-grid">
+        <div class="card setting setting-wide cloud-card" id="cloudCard">
+          <div class="card-head">
+            <h2 class="card-title">Cloud sync</h2>
+            <span class="cloud-status" id="cloudStatus">Off</span>
+          </div>
+          <p class="setting-text" id="cloudText">Sign in with Google to keep your settings and claim records in the cloud, so they show up in any browser, anywhere. Videos and photos always stay on this computer.</p>
+          <div class="cloud-actions">
+            <button class="btn btn-small btn-dark" id="cloudSignInBtn" type="button">Sign in with Google</button>
+            <button class="btn btn-small btn-outline" id="cloudSignOutBtn" type="button" hidden>Sign out</button>
+          </div>
+        </div>
+
         <div class="card setting">
           <h2 class="card-title">Meesho accounts</h2>
           <p class="setting-text">Each account gets its own folder.</p>
@@ -255,6 +282,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="firebase-config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

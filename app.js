@@ -53,6 +53,10 @@
     qualityChip: $('qualityChip'), qualityEstimate: $('qualityEstimate'), qualityCard: $('qualityCard'),
     presets: document.querySelectorAll('.preset'), resSelect: $('resSelect'),
     bitrateInput: $('bitrateInput'), bitrateValue: $('bitrateValue'), fpsSelect: $('fpsSelect'),
+    signInBtn: $('signInBtn'), userChip: $('userChip'), userPhoto: $('userPhoto'), userInitial: $('userInitial'),
+    cloudStatus: $('cloudStatus'), cloudText: $('cloudText'), cloudSignInBtn: $('cloudSignInBtn'), cloudSignOutBtn: $('cloudSignOutBtn'),
+    cloudCard: $('cloudCard'), pendingFilter: document.querySelectorAll('#pendingFilter .seg'),
+    countPending: $('countPending'), countFiled: $('countFiled'),
   };
 
   // ---------- settings ----------
@@ -80,8 +84,9 @@
     const preset = ['small', 'standard', 'high', 'custom'].includes(q.preset) ? q.preset : 'custom';
     return { preset, height, mbps: Math.round(mbps * 10) / 10, fps };
   }
-  function saveSettings() {
+  function saveSettings(fromCloud) {
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (_) { /* private mode */ }
+    if (!fromCloud) { try { queueCloudPush(); } catch (_) { /* cloud not ready yet */ } }
   }
   if (!settings.accounts.includes(settings.current)) settings.current = settings.accounts[0];
 
@@ -157,7 +162,9 @@
   function setHint(msg, warn = false) { el.hint.textContent = msg; el.hint.classList.toggle('is-warn', warn); }
 
   // ---------- tabs ----------
+  let currentView = 'record';
   function showView(name) {
+    currentView = name;
     el.tabs.forEach((t) => { const on = t.dataset.view === name; t.classList.toggle('is-active', on); t.setAttribute('aria-selected', on); });
     Object.entries(el.views).forEach(([k, v]) => { v.hidden = k !== name; v.classList.toggle('is-active', k === name); });
     if (name === 'pending') renderPending();
@@ -617,6 +624,14 @@
       where = 'Downloads (every file name starts with the AWB)';
     }
 
+    saveClaimToCloud({
+      awb: d.awb, account: d.account, subOrder: d.subOrder, packetId: d.packetId,
+      issue: d.issue, state: d.state, received: d.received, description,
+      recordedYmd: ymd(date), recordedAt: date.toISOString(),
+      files: files.map((f) => f.name), savedTo: savedToFolder ? 'folder' : 'downloads',
+      video: `${rec.quality.height}p ${rec.quality.mbps}Mbps ${rec.quality.fps}fps`,
+    });
+
     resetRecordingUi();
     sound.done();
     toast(`Saved ${rec.awb}`, 'ok');
@@ -673,64 +688,279 @@
   el.kitClose.addEventListener('click', () => el.kit.close());
   el.kitNext.addEventListener('click', nextReturn);
 
-  // ---------- pending claims (reads the folder) ----------
-  async function scanPending() {
+  // ---------- claims list (cloud records + this computer's folder) ----------
+  let claimFilter = 'pending';
+  el.pendingFilter.forEach((b) => b.addEventListener('click', () => {
+    claimFilter = b.dataset.filter;
+    el.pendingFilter.forEach((x) => x.classList.toggle('is-active', x === b));
+    renderPending();
+  }));
+
+  const claimId = (account, awb, day) => `${safeName(account)}_${awb}_${day}`.replace(/[\/\s]+/g, '-');
+  const today0 = () => { const t = new Date(); t.setHours(0, 0, 0, 0); return t; };
+  function daysLeftFor(day) {
+    const [y, m, dd] = day.split('-').map(Number);
+    const due = new Date(y, m - 1, dd); due.setDate(due.getDate() + settings.deadline);
+    return Math.round((due - today0()) / 86400000);
+  }
+
+  async function scanFolder() {
     if (!rootDir || folderState !== 'granted') return null;
     const items = [];
-    const today = new Date(); today.setHours(0, 0, 0, 0);
     for await (const [accName, accHandle] of rootDir.entries()) {
       if (accHandle.kind !== 'directory') continue;
       let returns;
       try { returns = await accHandle.getDirectoryHandle('Returns'); } catch (_) { continue; }
       for await (const [name, h] of returns.entries()) {
         if (h.kind !== 'directory') continue;
-        const m = name.match(/^(.+)_(\d{4})-(\d{2})-(\d{2})$/);
+        const m = name.match(/^(.+)_(\d{4}-\d{2}-\d{2})$/);
         if (!m) continue;
-        const got = new Date(Number(m[2]), Number(m[3]) - 1, Number(m[4]));
-        const due = new Date(got); due.setDate(due.getDate() + settings.deadline);
-        const left = Math.round((due - today) / 86400000);
         let count = 0; for await (const _ of h.keys()) count += 1; // eslint-disable-line no-unused-vars
-        items.push({ awb: m[1], account: accName, got, due, left, count });
+        items.push({ id: claimId(accName, m[1], m[2]), awb: m[1], account: accName, recordedYmd: m[2], count, status: 'pending', local: true });
       }
     }
-    items.sort((a, b) => a.left - b.left);
     return items;
   }
+
+  async function collectClaims() {
+    const folder = (await scanFolder().catch(() => null)) || [];
+    if (!cloud.user) return { list: folder, source: folderState === 'granted' ? 'folder' : 'none' };
+    const byId = new Map(cloud.claims.map((c) => [c.id, { ...c, cloud: true }]));
+    folder.forEach((f) => {
+      const c = byId.get(f.id);
+      if (c) { c.local = true; c.count = f.count; } else byId.set(f.id, f);
+    });
+    return { list: [...byId.values()], source: 'cloud' };
+  }
+
+  function updateCounts(list) {
+    const pending = list.filter((c) => c.status !== 'filed').length;
+    const filed = list.filter((c) => c.status === 'filed').length;
+    el.countPending.textContent = pending || '';
+    el.countFiled.textContent = filed || '';
+    el.pendingCount.hidden = !pending; el.pendingCount.textContent = pending;
+  }
+
   async function renderPending() {
+    const { list, source } = await collectClaims();
+    updateCounts(list);
+    el.pendingSub.textContent = source === 'cloud'
+      ? 'Your claim records from the cloud, plus return folders on this computer. Mark a claim as filed once you raise the Meesho ticket.'
+      : 'Return folders in your save folder. Sign in from Settings to keep claim records in the cloud and see them in any browser.';
     el.pendingList.innerHTML = '';
-    if (folderState === 'unsupported') { el.pendingList.innerHTML = '<div class="empty"><strong>This list needs Chrome</strong>This browser can’t read folders.</div>'; return; }
-    if (folderState !== 'granted') {
+
+    if (source === 'none') {
       const e = document.createElement('div'); e.className = 'empty';
-      e.innerHTML = '<strong>Choose a save folder first</strong>Pending claims show up here once a folder is chosen.';
-      const b = document.createElement('button'); b.className = 'btn btn-small btn-dark'; b.type = 'button'; 
-      b.textContent = folderState === 'prompt' ? 'Allow access' : 'Choose folder';
-      b.addEventListener('click', async () => { await (folderState === 'prompt' ? askPermission() : pickFolder()); renderPending(); });
-      e.appendChild(b); el.pendingList.appendChild(e); return;
+      if (folderState === 'unsupported') {
+        e.innerHTML = '<strong>Sign in to see your claims</strong>This browser can’t read folders, but signed-in claim records show up here.';
+      } else {
+        e.innerHTML = '<strong>Nothing to show yet</strong>Choose a save folder or sign in with Google to list your claims here.';
+        const b = document.createElement('button'); b.className = 'btn btn-small btn-dark'; b.type = 'button';
+        b.textContent = folderState === 'prompt' ? 'Allow folder access' : 'Choose folder';
+        b.addEventListener('click', async () => { await (folderState === 'prompt' ? askPermission() : pickFolder()); renderPending(); });
+        e.appendChild(b);
+      }
+      el.pendingList.appendChild(e); return;
     }
-    const items = await scanPending();
-    if (!items || !items.length) {
-      el.pendingList.innerHTML = '<div class="empty"><strong>No pending claims</strong>Record a return and it will show up here.</div>';
-      setCount(0); return;
+
+    const shown = list
+      .filter((c) => (claimFilter === 'filed' ? c.status === 'filed' : c.status !== 'filed'))
+      .map((c) => ({ ...c, left: daysLeftFor(c.recordedYmd) }))
+      .sort((a, b) => (claimFilter === 'filed' ? String(b.filedAt || '').localeCompare(String(a.filedAt || '')) : a.left - b.left));
+
+    if (!shown.length) {
+      el.pendingList.innerHTML = claimFilter === 'filed'
+        ? '<div class="empty"><strong>No filed claims yet</strong>Claims you mark as filed show up here.</div>'
+        : '<div class="empty"><strong>No pending claims</strong>Record a return and it will show up here.</div>';
+      return;
     }
-    items.forEach((it) => {
+
+    shown.forEach((it) => {
       const row = document.createElement('div');
-      row.className = 'pending-row ' + (it.left < 0 ? 'is-late' : it.left <= 1 ? 'is-urgent' : it.left <= 3 ? 'is-soon' : 'is-ok');
+      const filed = it.status === 'filed';
+      row.className = 'pending-row ' + (filed ? 'is-filed' : it.left < 0 ? 'is-late' : it.left <= 1 ? 'is-urgent' : it.left <= 3 ? 'is-soon' : 'is-ok');
       const days = document.createElement('div'); days.className = 'days';
-      days.innerHTML = it.left < 0 ? `${-it.left}<small>days late</small>` : it.left === 0 ? 'Today<small>last day</small>' : `${it.left}<small>${it.left === 1 ? 'day left' : 'days left'}</small>`;
+      if (filed) {
+        const fd = it.filedAt ? new Date(it.filedAt) : null;
+        days.innerHTML = `<span class="days-small">${fd ? `${pad(fd.getDate())}-${pad(fd.getMonth() + 1)}` : '✓'}</span><small>filed</small>`;
+      } else {
+        days.innerHTML = it.left < 0 ? `${-it.left}<small>days late</small>` : it.left === 0 ? 'Today<small>last day</small>' : `${it.left}<small>${it.left === 1 ? 'day left' : 'days left'}</small>`;
+      }
       const info = document.createElement('div');
       const a = document.createElement('div'); a.className = 'pending-awb'; a.textContent = it.awb;
+      if (it.cloud) { const t = document.createElement('span'); t.className = 'tag tag-cloud'; t.textContent = 'Cloud'; a.appendChild(t); }
+      if (it.local) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'This computer'; a.appendChild(t); }
       const meta = document.createElement('div'); meta.className = 'pending-meta';
-      meta.textContent = `${it.account} · returned ${pad(it.got.getDate())}-${pad(it.got.getMonth() + 1)} · ${it.count} files`;
+      const [y, m, dd] = it.recordedYmd.split('-');
+      const parts = [it.account, `returned ${dd}-${m}-${y}`];
+      if (it.subOrder) parts.push(`Sub order ${it.subOrder}`);
+      if (it.issue) parts.push(it.issue.replace(/^I have received /, '').replace(/^Item\/s are /, 'Items '));
+      if (it.local && it.count) parts.push(`${it.count} files`);
+      meta.textContent = parts.join(' · ');
       info.append(a, meta);
-      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn btn-small btn-outline'; btn.textContent = 'Copy AWB';
-      btn.addEventListener('click', async () => { try { await navigator.clipboard.writeText(it.awb); toast('AWB copied', 'ok'); } catch (_) { /* ignore */ } });
-      row.append(days, info, btn); el.pendingList.appendChild(row);
+
+      const actions = document.createElement('div'); actions.className = 'pending-actions';
+      const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'btn btn-small btn-outline'; copy.textContent = 'Copy AWB';
+      copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(it.awb); toast('AWB copied', 'ok'); } catch (_) { /* ignore */ } });
+      actions.appendChild(copy);
+      if (it.cloud) {
+        const mark = document.createElement('button'); mark.type = 'button';
+        mark.className = filed ? 'btn btn-small btn-outline' : 'btn btn-small btn-dark';
+        mark.textContent = filed ? 'Move to pending' : 'Mark filed';
+        mark.addEventListener('click', () => setClaimStatus(it.id, filed ? 'pending' : 'filed'));
+        actions.appendChild(mark);
+      }
+      row.append(days, info, actions); el.pendingList.appendChild(row);
     });
-    setCount(items.length);
   }
-  function setCount(n) { el.pendingCount.hidden = !n; el.pendingCount.textContent = n; }
-  async function refreshPendingCount() { try { const items = await scanPending(); if (items) setCount(items.length); } catch (_) { /* ignore */ } }
+  async function refreshPendingCount() { try { const { list } = await collectClaims(); updateCounts(list); } catch (_) { /* ignore */ } }
   el.refreshPending.addEventListener('click', renderPending);
+
+  // ---------- cloud sync (Firebase: Google sign-in + Firestore) ----------
+  const FB_VERSION = '13.4.0';
+  const cloud = { ready: false, user: null, auth: null, db: null, A: null, F: null, unsubUser: null, unsubClaims: null, claims: [], pushTimer: 0, error: false };
+  const syncable = () => ({
+    accounts: settings.accounts, current: settings.current, sound: settings.sound,
+    deadline: settings.deadline, template: settings.template, quality: settings.quality,
+  });
+
+  function renderCloud() {
+    const cfgOk = cloud.ready;
+    const u = cloud.user;
+    el.signInBtn.hidden = !cfgOk || !!u;
+    el.userChip.hidden = !u;
+    el.userChip.classList.toggle('is-error', cloud.error);
+    if (u) {
+      el.userPhoto.src = u.photoURL || '';
+      el.userInitial.textContent = ((u.displayName || u.email || '?').trim()[0] || '?').toUpperCase();
+      el.userChip.title = `Cloud sync on · ${u.email || ''}`;
+    }
+    el.cloudSignInBtn.hidden = !cfgOk || !!u;
+    el.cloudSignOutBtn.hidden = !u;
+    el.cloudStatus.className = 'cloud-status' + (u ? (cloud.error ? ' is-err' : ' is-on') : '');
+    el.cloudStatus.textContent = !cfgOk ? (cloud.failed ? 'Unavailable' : 'Not set up') : u ? (cloud.error ? 'Sync error' : 'On') : 'Off';
+    el.cloudText.textContent = u
+      ? `Signed in as ${u.email}. Your settings and claim records sync to the cloud (Mumbai) and show up in any browser where you sign in. Videos and photos stay on this computer.`
+      : cloud.failed
+        ? 'Cloud sync couldn’t load. Check your internet connection and refresh the page.'
+        : 'Sign in with Google to keep your settings and claim records in the cloud, so they show up in any browser, anywhere. Videos and photos always stay on this computer.';
+  }
+
+  async function initCloud() {
+    const cfg = window.SABOOT_FIREBASE;
+    if (!cfg || !cfg.apiKey || /^PASTE/.test(cfg.apiKey)) { renderCloud(); return; }
+    try {
+      const base = `https://www.gstatic.com/firebasejs/${FB_VERSION}/`;
+      const [appM, A, F] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')]);
+      const app = appM.initializeApp(cfg);
+      cloud.A = A; cloud.F = F;
+      cloud.auth = A.getAuth(app);
+      try {
+        cloud.db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+      } catch (_) { cloud.db = F.getFirestore(app); }
+      cloud.ready = true;
+      A.onAuthStateChanged(cloud.auth, onCloudUser);
+    } catch (err) {
+      console.error('Cloud sync failed to load', err);
+      cloud.failed = true;
+    }
+    renderCloud();
+  }
+
+  async function cloudSignIn() {
+    if (!cloud.ready) return;
+    const p = new cloud.A.GoogleAuthProvider();
+    p.setCustomParameters({ prompt: 'select_account' });
+    try { await cloud.A.signInWithPopup(cloud.auth, p); }
+    catch (err) {
+      if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(err.code)) {
+        toast(err.code === 'auth/popup-blocked' ? 'Allow pop-ups for Saboot, then try again' : `Sign-in didn’t work (${err.code || 'error'})`, 'err');
+      }
+    }
+  }
+  async function cloudSignOut() {
+    if (!cloud.ready) return;
+    if (rec.active) { toast('Finish the recording first', 'err'); return; }
+    await cloud.A.signOut(cloud.auth);
+    toast('Signed out. Settings stay on this browser.');
+  }
+  el.signInBtn.addEventListener('click', cloudSignIn);
+  el.cloudSignInBtn.addEventListener('click', cloudSignIn);
+  el.cloudSignOutBtn.addEventListener('click', cloudSignOut);
+  el.userChip.addEventListener('click', () => { showView('settings'); el.cloudCard.scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+
+  function onCloudUser(u) {
+    if (cloud.unsubUser) { cloud.unsubUser(); cloud.unsubUser = null; }
+    if (cloud.unsubClaims) { cloud.unsubClaims(); cloud.unsubClaims = null; }
+    cloud.user = u; cloud.claims = []; cloud.error = false;
+    renderCloud();
+    if (!u) { refreshPendingCount(); if (currentView === 'pending') renderPending(); return; }
+    const { doc, collection, onSnapshot } = cloud.F;
+    let first = true;
+    cloud.unsubUser = onSnapshot(doc(cloud.db, 'users', u.uid), (snap) => {
+      if (snap.metadata.hasPendingWrites) return;
+      const data = snap.data();
+      if (first) {
+        first = false;
+        if (!data || !data.settings) { pushSettingsNow(); toast('Cloud sync is on. Your settings are saved to the cloud.', 'ok'); return; }
+        toast('Cloud sync is on', 'ok');
+      }
+      if (data && data.settings) applyRemoteSettings(data.settings);
+    }, (err) => { console.error(err); cloud.error = true; renderCloud(); toast(`Cloud sync error (${err.code})`, 'err'); });
+    cloud.unsubClaims = onSnapshot(collection(cloud.db, 'users', u.uid, 'claims'), (qs) => {
+      cloud.claims = qs.docs.map((x) => ({ id: x.id, ...x.data() }));
+      refreshPendingCount();
+      if (currentView === 'pending') renderPending();
+    }, (err) => { console.error(err); cloud.error = true; renderCloud(); });
+  }
+
+  function applyRemoteSettings(r) {
+    if (!r || typeof r !== 'object') return;
+    if (Array.isArray(r.accounts) && r.accounts.length) settings.accounts = r.accounts.map(safeName);
+    if (!rec.active && r.current && settings.accounts.includes(r.current)) settings.current = r.current;
+    if (!settings.accounts.includes(settings.current)) settings.current = settings.accounts[0];
+    if (typeof r.sound === 'boolean') settings.sound = r.sound;
+    if (Number(r.deadline) > 0) settings.deadline = Math.min(60, Math.max(1, Number(r.deadline)));
+    if (typeof r.template === 'string' && r.template.trim()) settings.template = r.template;
+    if (r.quality && !rec.active) settings.quality = normQuality(r.quality);
+    saveSettings(true);
+    renderAccounts(); renderQuality();
+    el.soundToggle.checked = settings.sound;
+    el.deadline.value = settings.deadline;
+    if (document.activeElement !== el.template) el.template.value = settings.template;
+    if (currentView === 'pending') renderPending();
+  }
+
+  function queueCloudPush() {
+    if (!cloud.user) return;
+    clearTimeout(cloud.pushTimer);
+    cloud.pushTimer = setTimeout(pushSettingsNow, 700);
+  }
+  async function pushSettingsNow() {
+    if (!cloud.user) return;
+    const { doc, setDoc, serverTimestamp } = cloud.F;
+    try {
+      await setDoc(doc(cloud.db, 'users', cloud.user.uid), { settings: syncable(), email: cloud.user.email || '', updatedAt: serverTimestamp() }, { merge: true });
+      if (cloud.error) { cloud.error = false; renderCloud(); }
+    } catch (err) { console.error(err); cloud.error = true; renderCloud(); }
+  }
+
+  async function saveClaimToCloud(record) {
+    if (!cloud.user) return;
+    const { doc, setDoc, serverTimestamp } = cloud.F;
+    const id = claimId(record.account, record.awb, record.recordedYmd);
+    try {
+      await setDoc(doc(cloud.db, 'users', cloud.user.uid, 'claims', id), { ...record, status: 'pending', updatedAt: serverTimestamp() }, { merge: true });
+    } catch (err) { console.error(err); toast('Saved on this computer, but the cloud record failed', 'err'); }
+  }
+  async function setClaimStatus(id, status) {
+    if (!cloud.user) return;
+    const { doc, updateDoc, serverTimestamp } = cloud.F;
+    try {
+      await updateDoc(doc(cloud.db, 'users', cloud.user.uid, 'claims', id), { status, filedAt: status === 'filed' ? new Date().toISOString() : null, updatedAt: serverTimestamp() });
+      toast(status === 'filed' ? 'Marked as filed' : 'Moved back to pending', 'ok');
+    } catch (err) { console.error(err); toast('Couldn’t update the claim', 'err'); }
+  }
 
   // ---------- settings inputs ----------
   el.soundToggle.checked = settings.sound;
@@ -794,6 +1024,7 @@
   // ---------- boot ----------
   renderAccounts(); renderSteps(); updateButtons(); renderQuality();
   initFolder().then(refreshPendingCount);
+  initCloud();
   // start the camera on load only if permission was already given, so no surprise prompt
   if (navigator.permissions && navigator.permissions.query) {
     navigator.permissions.query({ name: 'camera' }).then((p) => { if (p.state === 'granted') startCamera(settings.cameraId); }).catch(() => {});

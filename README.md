@@ -34,9 +34,22 @@ Live app: https://saboot-steel.vercel.app
 
 Without a chosen folder, or in a browser other than Chrome or Edge, the same files go to Downloads.
 
-## Pending claims
+## Claims and cloud sync
 
-The **Pending** tab reads your save folder and lists returns that still need a claim, with the days left before the deadline. You can change the deadline in Settings.
+The **Pending** tab lists returns that still need a claim, with the days left before the deadline (change the deadline in Settings). Mark a claim as filed once you raise the Meesho ticket.
+
+Sign in with Google (top right, or Settings → Cloud sync) to keep your settings and claim records in the cloud. They then show up in any browser where you sign in. Only text is synced (settings, AWB, sub order, packet ID, issue, dates, status). Videos and photos never leave your computer.
+
+Cloud sync uses a free Firebase project (Firestore in Mumbai, Google sign-in). Each user can only read and write their own data, enforced by these Firestore rules:
+
+```
+match /users/{uid} {
+  allow read, write: if request.auth != null && request.auth.uid == uid;
+  match /{document=**} {
+    allow read, write: if request.auth != null && request.auth.uid == uid;
+  }
+}
+```
 
 ## Technical
 

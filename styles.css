@@ -391,3 +391,30 @@ input[type="range"] { width: 100%; accent-color: var(--blue); padding: 8px 0; bo
   .preset-row { grid-template-columns: 1fr 1fr; }
   .quality-controls { grid-template-columns: 1fr; }
 }
+
+/* ---------- cloud sync ---------- */
+.signin-btn svg { width: 16px; height: 16px; }
+.user-chip {
+  position: relative; width: 36px; height: 36px; border-radius: 50%; padding: 0; cursor: pointer;
+  border: 1px solid var(--line-2); background: var(--blue-soft); overflow: visible;
+  display: grid; place-items: center;
+}
+.user-chip img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.user-chip img:not([src]), .user-chip img[src=""] { display: none; }
+.user-initial { font-weight: 800; color: var(--blue); font-size: 14px; }
+.user-chip img[src]:not([src=""]) + .user-initial { display: none; }
+.sync-dot { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; background: var(--ok); border: 2px solid #fff; }
+.user-chip.is-error .sync-dot { background: var(--rec); }
+.cloud-status { font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 999px; background: #EEF0F4; color: var(--muted); }
+.cloud-status.is-on { background: var(--ok-soft); color: var(--ok); }
+.cloud-status.is-err { background: var(--rec-soft); color: var(--rec); }
+.cloud-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.page-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.segmented-small { margin: 0; }
+.segmented-small .seg { padding: 6px 14px; font-size: 13px; }
+.seg-num { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 700; }
+.pending-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.tag { display: inline-block; font-size: 11px; font-weight: 800; padding: 1px 8px; border-radius: 999px; background: #EEF0F4; color: var(--muted); margin-left: 6px; vertical-align: 2px; }
+.tag-cloud { background: var(--blue-soft); color: var(--blue); }
+.is-filed .days { background: var(--ok-soft); color: var(--ok); }
+.days-small { font-size: 15px; }
