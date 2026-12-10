@@ -5,8 +5,8 @@
   // ---------- constants ----------
   const STEPS = [
     {key:'barcode-image',name:'Barcode Image',note:'Show the barcode clearly'},
-    {key:'image-of-product-received',name:'Image of product received',note:'Show the received product'},
-    {key:'reverse-waybill',name:'Reverse Waybill',note:'Show the reverse shipping label'}
+    {key:'reverse-waybill',name:'Reverse Waybill',note:'Show the reverse shipping label'},
+    {key:'image-of-product-received',name:'Image of product received',note:'Show the received product'}
   ];
   const DEFAULT_TEMPLATE =
     '{issue}. Sub Order No: {sub_order}, Reverse AWB: {awb}, Packet ID: {packet_id}. ' +
@@ -384,12 +384,12 @@
       if(rec.awaitingNext){setHint('Download your files, then click Next return.');return;}
       if (!cameraLive()) setHint('Turn on the camera first.');
       else if (!awbOk) setHint('Scan or type the reverse AWB from the return packet.');
-      else setHint('Ready. Scan AWB or press Enter to start.');
+      else setHint('AWB ready. Click Start recording when you are ready.');
     }
   }
   el.awb.addEventListener('input', updateButtons);
   el.awb.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); updateButtons(); if (!rec.active && !rec.starting) void startRecording(); }
+    if (e.key === 'Enter') { e.preventDefault(); updateButtons(); if (!rec.active && !el.recordBtn.disabled) setHint('AWB scanned. Click Start recording when ready.'); }
   });
 
   const takenCount = () => Object.keys(rec.taken).length;
@@ -1032,7 +1032,7 @@
       while(Date.now()<end && cameraLive()&&!rec.active){
         const found=await detector.detect(el.video);
         const value=found.map(x=>x.rawValue.trim()).find(v=>/^[A-Za-z0-9-]{6,40}$/.test(v));
-        if(value){el.awb.value=value;updateButtons();await startRecording();return}
+        if(value){el.awb.value=value;updateButtons();setHint('AWB scanned. Click Start recording when ready.');return}
         await new Promise(r=>setTimeout(r,300));
       }
       toast('Barcode not found. Type or scan using a USB scanner.','err');
