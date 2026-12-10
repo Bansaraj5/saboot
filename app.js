@@ -511,7 +511,7 @@
   }
   $('videoDownloadBtn').onclick=()=>{
     const blob=new Blob(rec.chunks,{type:rec.mime.split(';')[0]});
-    if(blob.size)downloadBlob(blob,rec.awb+'_unboxing.'+rec.ext);
+    if(blob.size)downloadBlob(blob,'Unpacking Video.'+rec.ext);
   };
   el.recordBtn.addEventListener('click', () => (rec.active ? stopVideo() : startRecording()));
 
@@ -531,7 +531,7 @@
       const blob=await new Promise(r=>shot.toBlob(r,'image/jpeg',0.92));
       if(!blob) throw new Error('Photo capture failed');
       const old=rec.taken[category.key];if(old)URL.revokeObjectURL(old.url);
-      rec.taken[category.key]={name:rec.awb+'_'+category.key+'.jpg',type:category.key,label:category.name,blob,url:URL.createObjectURL(blob)};
+      rec.taken[category.key]={name:category.name+'.jpg',type:category.key,label:category.name,blob,url:URL.createObjectURL(blob)};
       const missing=STEPS.findIndex(s=>!rec.taken[s.key]);rec.step=missing<0?STEPS.length:missing;
       checkpoint();
       try{sound.shutter()}catch{}
@@ -579,7 +579,7 @@
       if(!rec.finished){await stopRecorder();rec.finished=true;cancelAnimationFrame(rec.raf);clearInterval(rec.timer);rec.recorder?.stream?.getTracks().forEach(t=>t.stop());el.recBadge.hidden=true;el.camera.classList.remove('is-recording');el.recordBtnText.textContent='Video stopped';}
       const video=new Blob(rec.chunks,{type:rec.mime.split(';')[0]});
       if(!video.size)throw new Error('No unpacking video captured. Your photos are retained in recovery; refresh only after recovery is available.');
-      const files=[...STEPS.map(s=>({...rec.taken[s.key],use:s.name})),{name:rec.awb+'_unpacking-video.'+rec.ext,blob:video,use:'Unpacking Video'}];
+      const files=[...STEPS.map(s=>({...rec.taken[s.key],use:s.name})),{name:'Unpacking Video.'+rec.ext,blob:video,use:'Unpacking Video'}];
       const zip=await zipFiles(files);
       const d={awb:rec.awb,account:rec.account};
       let where='Four evidence files in one ZIP. Nothing is uploaded.';
@@ -588,7 +588,7 @@
       if(rootDir&&folderState==='granted'){
         try{
           const dir=await ensureDir(await ensureDir(await ensureDir(rootDir,safeName(rec.account)),'Returns'),rec.awb+'_'+ymd(rec.date)+'_'+rec.date.getTime());
-          await writeFile(dir,rec.awb+'_claim.zip',zip);
+          await writeFile(dir,rec.awb+'.zip',zip);
           savedToFolder=true;where='Saved in '+rootDir.name+'. You can also download the ZIP.'+(rec.interrupted?' Warning: video may be incomplete; verify playback.':'');
         }catch(err){console.warn(err);where='Folder save failed. Download the ZIP below.'+(rec.interrupted?' Warning: video may be incomplete; verify playback.':'')}
       }
@@ -627,9 +627,9 @@
       li.append(n,z);el.kitFiles.append(li);
     }
     const b=$('kitZip');b.textContent='Download ZIP';b.disabled=false;
-    b.onclick=async()=>{b.disabled=true;try{downloadBlob(zip||await zipFiles(files),d.awb+'_claim.zip');b.textContent='Download ZIP again'}catch(err){toast('ZIP download failed: '+err.message,'err')}finally{b.disabled=false}};
+    b.onclick=async()=>{b.disabled=true;try{downloadBlob(zip||await zipFiles(files),d.awb+'.zip');b.textContent='Download ZIP again'}catch(err){toast('ZIP download failed: '+err.message,'err')}finally{b.disabled=false}};
     el.kit.showModal();
-    if(zip){downloadBlob(zip,d.awb+'_claim.zip');b.textContent='Download ZIP again'}
+    if(zip){downloadBlob(zip,d.awb+'.zip');b.textContent='Download ZIP again'}
   }
   async function nextReturn(){
     if(!confirm('Have you saved or downloaded all the files you need?'))return;
@@ -1079,7 +1079,7 @@
   }
   async function clearCheckpoint(){await draftWrite;try{await idb.set('recovery-v3',null)}catch{}}
   async function checkRecovery(){try{recovered=await idb.get('recovery-v3');if(recovered?.chunks?.length||recovered?.photos?.length)$('recoveryBanner').hidden=false}catch{}}
-  $('recoverBtn').onclick=()=>{if(!recovered)return;const files=[...(recovered.photos||[]).map(p=>({...p,use:'Photo'}))];if(recovered.chunks.length)files.unshift({name:recovered.awb+'_recovered.'+recovered.ext,blob:new Blob(recovered.chunks,{type:recovered.mime.split(';')[0]}),use:'Video'});rec.awaitingNext=true;openKit({awb:recovered.awb},'',files,'Recovered evidence. Download ZIP and verify video playback.');};
+  $('recoverBtn').onclick=()=>{if(!recovered)return;const files=[...(recovered.photos||[]).map(p=>({...p,use:'Photo'}))];if(recovered.chunks.length)files.unshift({name:'Unpacking Video.'+recovered.ext,blob:new Blob(recovered.chunks,{type:recovered.mime.split(';')[0]}),use:'Video'});rec.awaitingNext=true;openKit({awb:recovered.awb},'',files,'Recovered evidence. Download ZIP and verify video playback.');};
   $('discardRecovery').onclick=async()=>{if(!confirm('Discard recovered draft? Make sure you downloaded any needed files.'))return;await clearCheckpoint();recovered=null;$('recoveryBanner').hidden=true};
   async function renderAnalytics(){
     const {list}=await collectClaims();const account=$('analyticsAccount'),previous=account.value;
