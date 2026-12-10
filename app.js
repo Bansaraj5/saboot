@@ -156,6 +156,7 @@
   const cleanCode = (s) => String(s).trim().replace(/\s+/g, '').replace(/[\\/:*?"<>|]+/g, '');
   let toastTimer = null;
   function toast(msg, kind = '') {
+    if (!el.toast) { console.warn(msg); setHint(msg); return; }
     el.toast.textContent = msg; el.toast.className = 'toast' + (kind ? ' is-' + kind : ''); el.toast.hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.toast.hidden = true; }, 3200);
   }
@@ -471,8 +472,10 @@
   function stopRecorder() {
     return new Promise((resolve) => {
       if (!rec.recorder || rec.recorder.state === 'inactive') { resolve(); return; }
-      rec.recorder.onstop = () => resolve();
-      rec.recorder.stop();
+      const recorder = rec.recorder;
+      const timer = setTimeout(() => { rec.interrupted = true; resolve(); }, 10000);
+      recorder.onstop = () => { clearTimeout(timer); resolve(); };
+      try { recorder.stop(); } catch (err) { clearTimeout(timer); rec.interrupted = true; resolve(); }
     });
   }
 
@@ -568,15 +571,18 @@
 
   async function saveClaim() {
     if (!rec.active || rec.saving) return;
-    if (!el.subOrder.value.trim()) { toast('Enter the sub order number first', 'err'); el.subOrder.focus(); return; }
+    if (!el.subOrder.value.trim() && !window.confirm('Sub order number is missing. Save evidence now and enter it on Meesho later?')) { el.subOrder.focus(); return; }
     if (rec.interrupted && !window.confirm('Camera disconnected. This recording is incomplete. Save the partial evidence anyway?')) return;
     const missing = STEPS.filter((s) => !rec.taken[s.key]).map((s) => s.name);
     if (missing.length && !window.confirm(`These photos are still missing: ${missing.join(', ')}. Save anyway?`)) return;
 
     rec.saving = true; el.saveBtn.disabled = true; el.photoBtn.disabled = true; el.recordBtn.disabled = true;
+    setHint('Finishing video and saving evidence…');
+    el.saveBtn.textContent = 'Saving…';
+    try {
     await stopRecorder();
     const videoBlob = new Blob(rec.chunks, { type: rec.mime.split(';')[0] });
-    if (!videoBlob.size) { rec.saving=false; resetRecordingUi(); toast('No video was recorded. Please record again.', 'err'); return; }
+    if (!videoBlob.size) { rec.saving=false; el.saveBtn.textContent='Stop & save'; resetRecordingUi(); toast('No video was recorded. Please record again.', 'err'); return; }
     const date = rec.date;
     const folderName = `${rec.awb}_${ymd(date)}`;
     const deadline = new Date(date); deadline.setDate(deadline.getDate() + settings.deadline);
@@ -638,8 +644,8 @@
       }
     }
     if (!savedToFolder) {
-      for (const f of files) { downloadBlob(f.blob, f.name); await new Promise((r) => setTimeout(r, 350)); }
-      where = 'Downloads (every file name starts with the AWB)';
+      downloadBlob(await zipFiles(files), d.awb + '_claim.zip');
+      where = 'Downloads · check the ZIP, or click Download ZIP again if blocked';
     }
 
     const record = {
@@ -651,13 +657,22 @@
     };
     saveLocalClaim(record);
     saveClaimToCloud(record);
-    await clearCheckpoint();
     rec.saving = false;
+    el.saveBtn.textContent = 'Stop & save';
     resetRecordingUi();
-    sound.done();
-    toast(`Saved ${rec.awb}`, 'ok');
     openKit(d, description, files, where);
+    void clearCheckpoint();
+    try { sound.done(); } catch (err) { console.warn(err); }
+    toast(savedToFolder ? `Saved ${rec.awb}` : 'ZIP prepared. Check Downloads.', 'ok');
     refreshPendingCount();
+    } catch (err) {
+      console.error('Save failed', err);
+      rec.saving = false;
+      el.saveBtn.textContent = 'Retry save';
+      updateButtons();
+      setHint('Save failed. Your evidence is still in memory. Click Retry save; do not refresh.');
+      toast('Save failed: ' + (err.message || err.name || 'unknown error'), 'err');
+    }
   }
   el.saveBtn.addEventListener('click', saveClaim);
 
