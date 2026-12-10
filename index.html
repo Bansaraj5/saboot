@@ -17,12 +17,12 @@
   <header class="topbar">
     <div class="brand">
       <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8" fill="currentColor"/><rect x="8" y="8" width="16" height="16" rx="4" fill="none" stroke="#fff" stroke-width="2"/><circle cx="16" cy="16" r="3.5" fill="#fff"/></svg>
-      <span class="brand-name">SAB<span class="mint">OO</span>T <small>V3</small></span>
+      <span class="brand-name">SAB<span class="mint">OO</span>T <small>V4</small></span>
     </div>
     <nav class="segmented" role="tablist" aria-label="Sections">
       <button class="seg is-active" role="tab" data-view="record" aria-selected="true">Record</button>
-      <button class="seg" role="tab" data-view="pending" aria-selected="false">Claims <span class="seg-count" id="pendingCount" hidden></span></button>
-      <button class="seg" role="tab" data-view="analytics" aria-selected="false">Analytics</button>
+      <button style="display:none" class="seg" role="tab" data-view="pending" aria-selected="false">Claims <span class="seg-count" id="pendingCount" hidden></span></button>
+      <button style="display:none" class="seg" role="tab" data-view="analytics" aria-selected="false">Analytics</button>
       <button class="seg" role="tab" data-view="settings" aria-selected="false">Settings</button>
     </nav>
     <button class="btn btn-small btn-outline signin-btn" id="signInBtn" type="button" hidden>
@@ -49,8 +49,8 @@
   <main>
     <!-- RECORD -->
     <section class="view is-active" id="view-record" aria-label="Record">
-      <div class="workspace-head"><div><span class="eyebrow">MISSION CONTROL / V3.0</span><h1>Evidence Command Center</h1><p>Record the parcel, capture four photos and create a claim kit.</p></div><span class="privacy-pill">● &nbsp; Media stays on this device</span></div>
-      <div class="stats-grid" aria-label="Claim overview">
+      <div class="workspace-head"><div><span class="eyebrow">AWB / CAPTURE</span><h1>Evidence Recorder</h1><p>Scan AWB, record video, take unlimited photos, download each file.</p></div><span class="privacy-pill">● &nbsp; Media stays on this device</span></div>
+      <div class="stats-grid" aria-label="Claim overview" style="display:none">
         <div class="metric"><span>Recorded today</span><strong id="statToday">0</strong><small>Return evidence</small></div>
         <div class="metric"><span>Pending claims</span><strong id="statPending">0</strong><small>Ready to file</small></div>
         <div class="metric urgent"><span>Due within 3 days</span><strong id="statDue">0</strong><small>Includes overdue</small></div>
@@ -78,8 +78,8 @@
         <div class="dock">
           <label class="awb-field">
             <span class="awb-label">Reverse AWB</span>
-            <input id="awbInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scan or type">
-          </label><button class="btn btn-outline scan-btn" id="scanBtn" type="button">Scan barcode</button><button class="btn btn-outline scan-btn" id="ocrBtn" type="button">Read label</button>
+            <input id="awbInput" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="Scan or type AWB + Enter">
+          </label><button class="btn btn-outline scan-btn" id="scanBtn" type="button">Scan barcode</button><button class="btn btn-outline scan-btn" id="ocrBtn" style="display:none" type="button">Read label</button>
           <div class="dock-actions">
             <button class="btn btn-rec" id="recordBtn" type="button" disabled>
               <span class="btn-rec-dot"></span><span id="recordBtnText">Start recording</span>
@@ -92,23 +92,23 @@
           </div>
         </div>
         <div class="hint-row">
-          <p class="hint" id="hint">Enter the AWB, then click Start recording.</p>
+          <p class="hint" id="hint">Scan AWB or type it and press Enter to start.</p>
           <button class="quality-chip" id="qualityChip" type="button" title="Change video quality"></button>
         </div>
-        <div id="recoveryBanner" class="recovery" hidden><strong>Interrupted recording recovered</strong><p>Partial video may not play. Download the original chunks and photos before starting again.</p><button id="recoverBtn" class="btn btn-outline" type="button">Download recovery ZIP</button> <button id="discardRecovery" class="btn btn-outline" type="button">Discard draft</button></div><div class="thumbs" id="thumbs" aria-label="Photos taken"></div>
+        <div id="recoveryBanner" class="recovery" hidden><strong>Interrupted recording recovered</strong><p>Partial video may not play. Download recovered video and photos individually before starting again.</p><button id="recoverBtn" class="btn btn-outline" type="button">View recovered files</button> <button id="discardRecovery" class="btn btn-outline" type="button">Discard draft</button></div><button id="showFilesBtn" class="btn btn-primary" type="button" hidden>View captured files</button><div class="thumbs" id="thumbs" aria-label="Photos taken"></div>
       </div>
 
       <aside class="side">
         <div class="card">
           <div class="card-head">
-            <h2 class="card-title">Evidence protocol</h2>
-            <span class="progress-text" id="progressText">0 of 4</span>
+            <h2 class="card-title">Captured photos</h2>
+            <span class="progress-text" id="progressText">0 photos</span>
           </div>
           <div class="progress" aria-hidden="true"><span class="progress-bar" id="progressBar"></span></div>
-          <ol class="steps" id="steps"></ol><p class="quality-note" id="photoQuality" aria-live="polite">Photo clarity check activates during capture.</p>
+          <ol class="steps" id="steps"></ol><p class="quality-note" id="photoQuality" aria-live="polite">Take as many photos as needed. Press Space or Take photo.</p>
         </div>
 
-        <div class="card">
+        <div class="card" style="display:none">
           <h2 class="card-title">Claim details</h2>
           <div class="fields">
             <label class="field">
@@ -202,7 +202,7 @@
 
         <div class="card setting">
           <h2 class="card-title">Save folder</h2>
-          <p class="setting-text" id="folderText">No folder chosen. Files will go to Downloads.</p>
+          <p class="setting-text" id="folderText">No folder chosen. Download files individually after recording.</p>
           <button class="btn btn-small btn-dark" id="folderPickBtn" type="button">Choose folder</button>
         </div>
 
@@ -251,7 +251,7 @@
           </div>
         </div>
 
-        <div class="card setting">
+        <div class="card setting" style="display:none">
           <h2 class="card-title">Claim deadline</h2>
           <label class="field">
             <span class="field-label">Days after the return arrives</span>
@@ -259,7 +259,7 @@
           </label>
         </div>
 
-        <div class="card setting setting-wide">
+        <div class="card setting setting-wide" style="display:none">
           <h2 class="card-title">Description template</h2>
           <p class="setting-text">These fill in automatically: {sub_order} {awb} {packet_id} {received} {state} {issue}</p>
           <textarea id="templateInput" rows="4"></textarea>
@@ -275,25 +275,25 @@
       <div class="kit-head-text">
         <span class="kit-check" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5 10.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         <div>
-          <h2 class="kit-title" id="kitTitle">Saved. Here is your claim kit</h2>
+          <h2 class="kit-title" id="kitTitle">Captured files</h2>
           <p class="kit-sub" id="kitSub"></p>
         </div>
       </div>
       <button class="btn btn-small btn-outline" id="kitClose" type="button">Close</button>
     </div>
-    <div class="kit-body">
-      <div>
+    <div class="kit-body capture-files">
+      <div style="display:none">
         <h3 class="kit-h3">Copy into the Meesho ticket form</h3>
         <div class="kit-fields" id="kitFields"></div>
       </div>
       <div>
-        <h3 class="kit-h3">Files to upload</h3>
+        <h3 class="kit-h3">Download one file at a time</h3>
         <p class="kit-path" id="kitPath"></p>
         <ul class="kit-file-list" id="kitFiles"></ul>
       </div>
     </div>
     <div class="kit-foot">
-      <button class="btn btn-outline" id="kitZip" type="button">Download ZIP</button>
+      
       <button class="btn btn-rec" id="kitNext" type="button">Next return</button>
     </div>
   </dialog>
