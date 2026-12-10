@@ -5,9 +5,10 @@
   // ---------- constants ----------
   const STEPS = [
     { key: 'packet', name: 'Sealed packet', note: 'Turn the packet around on camera, then take a photo', use: 'Attachments' },
-    { key: 'packet-id', name: 'Packet ID', note: 'Hold the barcode close, enter the Packet ID, take a photo', use: 'Attachments' },
+    { key: 'packet-id', name: 'Packet ID / Barcode image', note: 'Hold the barcode / Packet ID close to the camera', use: 'Attachments' },
     { key: 'waybill', name: 'Reverse waybill', note: 'Make the label readable, then take a photo', use: 'Reverse Waybill' },
-    { key: 'product', name: 'Product, all sides', note: 'Open the packet, show the product from all sides, take a photo', use: 'Image of product received' },
+    { key: 'product', name: 'Image of product received', note: 'Open the packet, show the product from all sides, take a photo', use: 'Image of product received' },
+    { key: 'extra', name: 'Extra photo', note: 'Any additional evidence', use: 'Attachments' },
   ];
   const DEFAULT_TEMPLATE =
     '{issue}. Sub Order No: {sub_order}, Reverse AWB: {awb}, Packet ID: {packet_id}. ' +
@@ -375,10 +376,12 @@
   function updateButtons() {
     const awbOk = cleanCode(el.awb.value).length >= 6;
     $('scanBtn').disabled = rec.active || !!rec.awaitingNext;
-    el.recordBtn.disabled = rec.saving ? true : rec.active ? false : !!rec.awaitingNext || !(cameraLive() && awbOk);
-    el.photoBtn.disabled = !!rec.saving || !rec.active || !cameraLive() || rec.capturing || rec.finished;
-    el.saveBtn.disabled = !rec.active || !!rec.saving || !!rec.capturing;
+    el.recordBtn.disabled = rec.saving ? true : rec.active ? !!rec.finished || !!rec.capturing : !!rec.awaitingNext || !(cameraLive() && awbOk);
+    el.photoBtn.disabled = !!rec.saving || !rec.active || !cameraLive() || rec.capturing;
+    el.saveBtn.disabled = !rec.active || !!rec.saving || !!rec.capturing || !rec.finished;
     el.awb.readOnly = rec.active || !!rec.awaitingNext;
+    $('videoDownloadBtn').hidden = !rec.active || !rec.finished || !rec.chunks.length;
+    if(rec.active && rec.finished && !rec.saving) setHint('Video stopped. Choose a photo type, capture more photos, or Finish & save.');
     if (!rec.active) {
       if(rec.awaitingNext){setHint('Download your files, then click Next return.');return;}
       if (!cameraLive()) setHint('Turn on the camera first.');
@@ -393,9 +396,19 @@
 
   const takenCount = () => Object.keys(rec.taken).length;
   function renderSteps() {
-    el.steps.innerHTML = '';
-    el.progressText.textContent = takenCount() + ' photos';
-    el.progressBar.style.width = takenCount() ? '100%' : '0%';
+    el.steps.replaceChildren();
+    STEPS.forEach((s,i)=>{
+      const li=document.createElement('li');
+      li.className='step'+(rec.step===i?' is-current':'');
+      const b=document.createElement('button');b.type='button';b.className='photo-type';b.disabled=!rec.active||rec.saving||rec.capturing;
+      b.setAttribute('aria-pressed',String(rec.step===i));
+      const count=Object.values(rec.taken).filter(p=>p.type===s.key).length;
+      b.textContent=s.name+(count?' · '+count:'');
+      b.onclick=()=>{rec.step=i;renderSteps();setHint('Selected: '+s.name+'. Click Take photo or press Space.');};
+      li.append(b);el.steps.append(li);
+    });
+    el.progressText.textContent=takenCount()+' photos';
+    el.progressBar.style.width=(STEPS.slice(0,4).filter(s=>Object.values(rec.taken).some(p=>p.type===s.key)).length/4*100)+'%';
   }
 
   async function startRecording() {
@@ -441,9 +454,9 @@
     el.stampMeta.textContent = `${rec.account} · ${pad(rec.date.getDate())}-${pad(rec.date.getMonth() + 1)}-${rec.date.getFullYear()}`;
     // restart the stamp animation
     el.stamp.style.animation = 'none'; void el.stamp.offsetWidth; el.stamp.style.animation = '';
-    el.recordBtn.classList.add('is-recording'); el.recordBtnText.textContent = 'Cancel';
+    el.recordBtn.classList.add('is-recording'); el.recordBtnText.textContent = 'Stop recording';
     renderSteps(); updateButtons();
-    setHint('Recording. Take as many photos as you need, then Stop & save.');
+    setHint('Recording. Stop recording whenever you want; photos can be taken before or after.');
     el.photoBtn.focus();
   }
 
@@ -482,7 +495,27 @@
     resetRecordingUi(); sound.stop(); toast('Recording cancelled');
   }
 
-  el.recordBtn.addEventListener('click', () => (rec.active ? cancelRecording() : startRecording()));
+  async function stopVideo(){
+    if(!rec.active||rec.finished||rec.saving||rec.capturing)return;
+    rec.saving=true;updateButtons();el.recordBtnText.textContent='Stopping…';
+    try{
+      await stopRecorder();
+      rec.finished=true;
+      cancelAnimationFrame(rec.raf);clearInterval(rec.timer);
+      rec.recorder?.stream?.getTracks().forEach(t=>t.stop());
+      el.camera.classList.remove('is-recording');el.recBadge.hidden=true;
+      el.recordBtn.classList.remove('is-recording');el.recordBtnText.textContent='Video stopped';
+      $('liveSize').textContent='PHOTO MODE';
+      try{sound.stop()}catch{}
+      if(!rec.chunks.length){rec.interrupted=true;toast('No video captured. You can still take photos.','err');}
+    }catch(err){toast(err.message,'err')}
+    finally{rec.saving=false;checkpoint();updateButtons();renderSteps();el.photoBtn.focus();}
+  }
+  $('videoDownloadBtn').onclick=()=>{
+    const blob=new Blob(rec.chunks,{type:rec.mime.split(';')[0]});
+    if(blob.size)downloadBlob(blob,rec.awb+'_unboxing.'+rec.ext);
+  };
+  el.recordBtn.addEventListener('click', () => (rec.active ? stopVideo() : startRecording()));
 
   // ---------- photos ----------
   function clearPhotos() {
@@ -491,7 +524,7 @@
   }
 
   async function takePhoto() {
-    if (!rec.active || rec.saving || rec.finished || rec.capturing || !cameraLive()) return;
+    if (!rec.active || rec.saving || rec.capturing || !cameraLive()) return;
     rec.capturing=true; updateButtons();
     try {
       const shot=document.createElement('canvas');
@@ -499,21 +532,23 @@
       const blob=await new Promise(r=>shot.toBlob(r,'image/jpeg',0.92));
       if(!blob) throw new Error('Photo capture failed');
       const n=takenCount()+1;
-      rec.taken[n]={name:rec.awb+'_photo_'+String(n).padStart(2,'0')+'.jpg',blob,url:URL.createObjectURL(blob)};
+      const category=STEPS[rec.step]||STEPS[0];
+      const count=Object.values(rec.taken).filter(p=>p.type===category.key).length;
+      rec.taken[n]={name:rec.awb+'_'+category.key+(count?'_'+String(count+1).padStart(2,'0'):'')+'.jpg',type:category.key,label:category.name,blob,url:URL.createObjectURL(blob)};
       checkpoint();
       try{sound.shutter()}catch{}
       el.flash.classList.remove('go');void el.flash.offsetWidth;el.flash.classList.add('go');
       renderThumbs();renderSteps();
-      setHint(n+' photos captured. Take another or Stop & save.');
+      setHint(n+' photos captured. Choose any photo type to continue.');
     }catch(err){toast(err.message,'err')}
-    finally{rec.capturing=false;updateButtons()}
+    finally{rec.capturing=false;updateButtons();renderSteps()}
   }
   function renderThumbs(){
     el.thumbs.replaceChildren();
     Object.values(rec.taken).forEach((p,i)=>{
       const f=document.createElement('figure');f.className='thumb';
-      const img=document.createElement('img');img.src=p.url;img.alt='Photo '+(i+1);
-      const cap=document.createElement('figcaption');cap.textContent='Photo '+(i+1);
+      const img=document.createElement('img');img.src=p.url;img.alt=p.label||'Photo '+(i+1);
+      const cap=document.createElement('figcaption');cap.textContent=p.name;
       const b=document.createElement('button');b.type='button';b.className='btn btn-small btn-outline';b.textContent='Download';b.onclick=()=>downloadBlob(p.blob,p.name);
       f.append(img,cap,b);el.thumbs.append(f);
     });
@@ -523,7 +558,7 @@
   el.subOrder.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); el.subOrder.blur(); } });
 
   document.addEventListener('keydown', (e) => {
-    if (e.code !== 'Space' || !rec.active || el.kit.open) return;
+    if (e.code !== 'Space' || e.repeat || !rec.active || el.kit.open) return;
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     e.preventDefault(); takePhoto();
@@ -541,7 +576,7 @@
   }
 
   async function saveClaim(){
-    if(!rec.active||rec.saving||rec.capturing)return;
+    if(!rec.active||rec.saving||rec.capturing||!rec.finished)return;
     rec.saving=true;updateButtons();el.saveBtn.textContent='Saving…';setHint('Finishing video…');
     try{
       if(!rec.finished){await stopRecorder();rec.finished=true;cancelAnimationFrame(rec.raf);clearInterval(rec.timer)}
@@ -560,7 +595,7 @@
         }catch(err){console.warn(err);where='Folder save failed. Download each file below.'}
       }
       rec.awaitingNext=true;
-      rec.saving=false;el.saveBtn.textContent='Stop & save';resetRecordingUi();
+      rec.saving=false;el.saveBtn.textContent='Finish & save';resetRecordingUi();
       openKit(d,'',files,where);
       if(savedToFolder)void clearCheckpoint();
       else {recovered={awb:rec.awb,account:rec.account,at:rec.date.toISOString(),mime:rec.mime,ext:rec.ext,chunks:rec.chunks.slice(),photos:Object.values(rec.taken).map(({name,blob})=>({name,blob}))};const finalDraft=recovered;draftWrite=draftWrite.then(()=>idb.set('recovery-v3',finalDraft)).catch(()=>{});}
@@ -998,7 +1033,7 @@
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape')focusMode(false);
     if(e.repeat||currentView!=='record'||el.kit.open||$('claimDetailsDialog').open||$('ocrDialog').open)return;
-    if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&rec.active){e.preventDefault();saveClaim();return}
+    if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&rec.active){e.preventDefault();rec.finished?saveClaim():stopVideo();return}
     if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)||e.target?.isContentEditable)return;
     if(e.key.toLowerCase()==='r'&&!e.ctrlKey&&!e.metaKey&&!rec.active&&!el.recordBtn.disabled){e.preventDefault();startRecording()}
   });
