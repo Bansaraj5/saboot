@@ -232,7 +232,7 @@
   function renderFolder() {
     if (folderState === 'unsupported') {
       el.banner.hidden = true;
-      el.folderText.textContent = 'This browser can’t save straight to a folder, so files go to Downloads. Open Saboot in Chrome to choose a folder.';
+      el.folderText.textContent = 'Download each file individually. Chrome also supports saving to a selected folder.';
       el.folderPickBtn.hidden = true; return;
     }
     if (folderState === 'granted') {
@@ -249,7 +249,7 @@
       el.banner.hidden = false;
       el.bannerText.textContent = 'Choose a folder once, and every file saves there automatically, named by AWB.';
       el.bannerBtn.textContent = 'Choose folder';
-      el.folderText.textContent = 'No folder chosen. Files will go to Downloads.';
+      el.folderText.textContent = 'No folder chosen. Download each file individually after recording.';
       el.folderPickBtn.textContent = 'Choose folder';
     }
   }
@@ -310,6 +310,7 @@
     if (s.deviceId) { settings.cameraId = s.deviceId; saveSettings(); }
     await fillCameraList(s.deviceId);
     updateButtons();
+    if(currentView==='record'&&!rec.active&&!rec.awaitingNext)el.awb.focus();
     track.addEventListener('ended', () => {
       el.cameraEmpty.hidden = false;
       el.cameraEmptyText.textContent = 'The camera disconnected. Check the cable or Iriun, then turn it on again.';
@@ -987,23 +988,6 @@
     }catch{toast('Barcode scanning unavailable. Enter AWB manually.','err')}
     finally{btn.textContent='Scan barcode';btn.disabled=rec.active||!!rec.awaitingNext}
   });
-  // Standards-compliant ZIP (stored, no recompression or modification of evidence).
-  async function zipFiles(files){
-    const enc=new TextEncoder(); const parts=[],central=[]; let offset=0;
-    const table=Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
-    for(const f of files){
-      const name=enc.encode(f.name), data=new Uint8Array(await f.blob.arrayBuffer());
-      let crc=0xffffffff;for(const b of data)crc=table[(crc^b)&255]^(crc>>>8);crc=(crc^0xffffffff)>>>0;
-      const h=new Uint8Array(30+name.length),v=new DataView(h.buffer);
-      v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x800,true);v.setUint32(14,crc,true);v.setUint32(18,data.length,true);v.setUint32(22,data.length,true);v.setUint16(26,name.length,true);h.set(name,30);
-      const c=new Uint8Array(46+name.length),w=new DataView(c.buffer);
-      w.setUint32(0,0x02014b50,true);w.setUint16(4,20,true);w.setUint16(6,20,true);w.setUint16(8,0x800,true);w.setUint32(16,crc,true);w.setUint32(20,data.length,true);w.setUint32(24,data.length,true);w.setUint16(28,name.length,true);w.setUint32(42,offset,true);c.set(name,46);
-      parts.push(h,data);central.push(c);offset+=h.length+data.length;
-    }
-    const end=new Uint8Array(22),e=new DataView(end.buffer);e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,central.reduce((n,c)=>n+c.length,0),true);e.setUint32(16,offset,true);
-    return new Blob([...parts,...central,end],{type:'application/zip'});
-  }
-
   // V3: workstation controls, on-device OCR when available, and local recovery.
   const theme=$('themeSelect');
   function applyTheme(v){document.body.dataset.theme=v;theme.value=v;try{localStorage.setItem('saboot.theme',v)}catch{}}
