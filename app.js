@@ -373,61 +373,43 @@
 
   function updateButtons() {
     const awbOk = cleanCode(el.awb.value).length >= 6;
-    $('scanBtn').disabled = rec.active;
-    el.recordBtn.disabled = rec.saving ? true : rec.active ? false : !(cameraLive() && awbOk);
-    el.photoBtn.disabled = !!rec.saving || !rec.active || !cameraLive() || rec.step >= STEPS.length;
-    el.saveBtn.disabled = !rec.active || !!rec.saving;
-    el.awb.readOnly = rec.active;
+    $('scanBtn').disabled = rec.active || !!rec.awaitingNext;
+    el.recordBtn.disabled = rec.saving ? true : rec.active ? false : !!rec.awaitingNext || !(cameraLive() && awbOk);
+    el.photoBtn.disabled = !!rec.saving || !rec.active || !cameraLive() || rec.capturing || rec.finished;
+    el.saveBtn.disabled = !rec.active || !!rec.saving || !!rec.capturing;
+    el.awb.readOnly = rec.active || !!rec.awaitingNext;
     if (!rec.active) {
+      if(rec.awaitingNext){setHint('Download your files, then click Next return.');return;}
       if (!cameraLive()) setHint('Turn on the camera first.');
       else if (!awbOk) setHint('Scan or type the reverse AWB from the return packet.');
-      else setHint('Ready. Put the packet in front of the camera and click Start recording.');
+      else setHint('Ready. Scan AWB or press Enter to start.');
     }
   }
   el.awb.addEventListener('input', updateButtons);
   el.awb.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); updateButtons(); if (!el.recordBtn.disabled) el.recordBtn.focus(); }
+    if (e.key === 'Enter') { e.preventDefault(); updateButtons(); if (!rec.active && !rec.starting) void startRecording(); }
   });
 
-  const takenCount = () => STEPS.filter((x) => rec.taken[x.key]).length;
-  const firstMissing = () => { const i = STEPS.findIndex((x) => !rec.taken[x.key]); return i < 0 ? STEPS.length : i; };
-
+  const takenCount = () => Object.keys(rec.taken).length;
   function renderSteps() {
     el.steps.innerHTML = '';
-    STEPS.forEach((s, i) => {
-      const li = document.createElement('li'); li.className = 'step';
-      if (rec.active && i === rec.step) li.classList.add('is-current');
-      if (rec.taken[s.key]) li.classList.add('is-done');
-      if (rec.active) {
-        li.classList.add('is-clickable'); li.tabIndex = 0; li.setAttribute('role', 'button');
-        li.title = rec.taken[s.key] ? 'Click to retake this photo' : 'Click to take this photo next';
-        const pick = () => { rec.step = i; renderSteps(); updateButtons(); setHint(`${rec.taken[s.key] ? 'Retake' : 'Next'}: ${s.name}. ${s.note}.`); };
-        li.addEventListener('click', pick);
-        li.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pick(); } });
-      }
-      const body = document.createElement('div');
-      const n = document.createElement('div'); n.className = 'step-name'; n.textContent = s.name;
-      const note = document.createElement('div'); note.className = 'step-note'; note.textContent = s.note;
-      body.append(n, note); li.appendChild(body); el.steps.appendChild(li);
-    });
-    const done = takenCount();
-    el.progressText.textContent = `${done} of ${STEPS.length}`;
-    el.progressBar.style.width = `${(done / STEPS.length) * 100}%`;
+    el.progressText.textContent = takenCount() + ' photos';
+    el.progressBar.style.width = takenCount() ? '100%' : '0%';
   }
 
   async function startRecording() {
-    if (!cameraLive()) { toast('The camera is off', 'err'); return; }
+    if (!cameraLive()) { toast('Turn on the camera first', 'err'); return; }
     const awb = cleanCode(el.awb.value);
-    if (rec.active || rec.starting) return;
+    if (rec.active || rec.starting || rec.awaitingNext) return;
     if ($('recoveryBanner').hidden === false) {toast('Download or discard the recovered draft first','err');return;}
     if (awb.length < 6) { toast('That AWB looks too short', 'err'); return; }
     rec.mime = pickMime();
     if (!rec.mime) { toast('This browser can’t record video. Use Chrome.', 'err'); return; }
     rec.ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
-    rec.starting=true;
-    const existing=(await collectClaims().catch(()=>({list:[]}))).list.find(c=>c.awb===awb && c.account===settings.current && c.recordedYmd===ymd(new Date()));
-    rec.starting=false;
-    if(existing && !window.confirm('This AWB already has evidence today. Recording again may replace existing files. Continue?')) return;
+    if (rec.awaitingNext) { toast('Download your files and click Next return first', 'err'); return; }
+    clearPhotos();
+    rec.finished=false;
+    rec.capturing=false;
     rec.awb = awb; el.awb.value = awb;
     rec.account = settings.current; rec.date = new Date();
     rec.step = 0; rec.taken = {}; rec.chunks = []; rec.interrupted = false;
@@ -436,21 +418,22 @@
     const canvas = el.canvas;
     const q = settings.quality;
     rec.quality = { ...q };
-    drawFrame(canvas, rec.awb, rec.account, cleanCode(el.packetId.value), q.height);
-    const loop = () => { drawFrame(canvas, rec.awb, rec.account, cleanCode(el.packetId.value), q.height); rec.raf = requestAnimationFrame(loop); };
+    drawFrame(canvas, rec.awb, rec.account, '', q.height);
+    const loop = () => { drawFrame(canvas, rec.awb, rec.account, '', q.height); rec.raf = requestAnimationFrame(loop); };
     rec.raf = requestAnimationFrame(loop);
-    const out = canvas.captureStream(q.fps);
+    let out;
     try {
+      out = canvas.captureStream(q.fps);
       rec.recorder = new MediaRecorder(out, { mimeType: rec.mime, videoBitsPerSecond: Math.round(q.mbps * 1_000_000) });
     } catch (_) {
-      cancelAnimationFrame(rec.raf); toast('Recording couldn’t start', 'err'); sound.error(); return;
+      out?.getTracks().forEach(t=>t.stop()); cancelAnimationFrame(rec.raf); toast('Recording couldn’t start', 'err'); sound.error(); return;
     }
     rec.recorder.ondataavailable = (e) => { if (e.data && e.data.size) {rec.chunks.push(e.data); if(rec.chunks.length%5===0) checkpoint();} };
-    rec.recorder.start(1000);
+    try { rec.recorder.start(1000); } catch(err) { out.getTracks().forEach(t=>t.stop()); cancelAnimationFrame(rec.raf); toast('Recording could not start: '+err.message,'err'); return; }
     rec.active = true; rec.startedAt = Date.now(); checkpoint();
     rec.timer = setInterval(tick, 500); tick();
 
-    sound.start();
+    try { sound.start(); } catch (_) {}
     el.camera.classList.add('is-recording');
     el.recBadge.hidden = false;
     el.stamp.hidden = false; el.stampAwb.textContent = rec.awb;
@@ -459,7 +442,7 @@
     el.stamp.style.animation = 'none'; void el.stamp.offsetWidth; el.stamp.style.animation = '';
     el.recordBtn.classList.add('is-recording'); el.recordBtnText.textContent = 'Cancel';
     renderSteps(); updateButtons();
-    setHint('Recording. Follow the checklist and take a photo at each step (or press Space).');
+    setHint('Recording. Take as many photos as you need, then Stop & save.');
     el.photoBtn.focus();
   }
 
@@ -491,6 +474,7 @@
   }
 
   async function cancelRecording() {
+    if(rec.saving||rec.capturing)return;
     if (!window.confirm('Cancel this recording? The video and photos will not be saved.')) return;
     await stopRecorder(); await clearCheckpoint(); rec.chunks = [];
     clearPhotos();
@@ -506,45 +490,31 @@
   }
 
   async function takePhoto() {
-    if (!rec.active || rec.saving || !cameraLive() || rec.step >= STEPS.length) return;
-    const step = STEPS[rec.step];
-    if (step.key === 'packet-id' && !el.packetId.value.trim()) {
-      toast('Enter the Packet ID (or NA), then take the photo', 'err'); sound.error(); el.packetId.focus(); return;
-    }
-    const shot = document.createElement('canvas');
-    drawFrame(shot, rec.awb, rec.account, cleanCode(el.packetId.value));
-    const clarity=estimateClarity(shot);
-    const note=$('photoQuality');note.classList.toggle('warn',clarity<75);note.textContent=clarity<75?'Possible blur or low detail. Review and retake if needed.':'Photo detail check passed; visually verify label readability.';
-    const blob = await new Promise((r) => shot.toBlob(r, 'image/jpeg', 0.9));
-    if (!blob) { toast('Couldn’t take the photo', 'err'); return; }
-    const retake = !!rec.taken[step.key];
-    if (retake) URL.revokeObjectURL(rec.taken[step.key].url);
-    rec.taken[step.key] = { name: `${rec.awb}_${step.key}.jpg`, label: step.key, use: step.use, blob, url: URL.createObjectURL(blob) };
-
-    checkpoint();
-    sound.shutter();
-    el.flash.classList.remove('go'); void el.flash.offsetWidth; el.flash.classList.add('go');
-    if (retake) toast(`${step.name} photo replaced`);
-    renderThumbs();
-    rec.step = firstMissing();
-    renderSteps(); updateButtons();
-    if (rec.step >= STEPS.length) {
-      setHint('All 4 photos taken. Click Stop & save, or click a step to retake its photo.');
-      el.saveBtn.focus();
-    } else {
-      const next = STEPS[rec.step];
-      setHint(`Next: ${next.name}. ${next.note}.`);
-      if (next.key === 'packet-id' && !el.packetId.value.trim()) el.packetId.focus();
-    }
+    if (!rec.active || rec.saving || rec.finished || rec.capturing || !cameraLive()) return;
+    rec.capturing=true; updateButtons();
+    try {
+      const shot=document.createElement('canvas');
+      drawFrame(shot,rec.awb,rec.account,'');
+      const blob=await new Promise(r=>shot.toBlob(r,'image/jpeg',0.92));
+      if(!blob) throw new Error('Photo capture failed');
+      const n=takenCount()+1;
+      rec.taken[n]={name:rec.awb+'_photo_'+String(n).padStart(2,'0')+'.jpg',blob,url:URL.createObjectURL(blob)};
+      checkpoint();
+      try{sound.shutter()}catch{}
+      el.flash.classList.remove('go');void el.flash.offsetWidth;el.flash.classList.add('go');
+      renderThumbs();renderSteps();
+      setHint(n+' photos captured. Take another or Stop & save.');
+    }catch(err){toast(err.message,'err')}
+    finally{rec.capturing=false;updateButtons()}
   }
-  function renderThumbs() {
-    el.thumbs.innerHTML = '';
-    STEPS.forEach((st) => {
-      const p = rec.taken[st.key]; if (!p) return;
-      const f = document.createElement('figure'); f.className = 'thumb';
-      const img = document.createElement('img'); img.src = p.url; img.alt = st.name;
-      const cap = document.createElement('figcaption'); cap.textContent = st.name;
-      f.append(img, cap); el.thumbs.appendChild(f);
+  function renderThumbs(){
+    el.thumbs.replaceChildren();
+    Object.values(rec.taken).forEach((p,i)=>{
+      const f=document.createElement('figure');f.className='thumb';
+      const img=document.createElement('img');img.src=p.url;img.alt='Photo '+(i+1);
+      const cap=document.createElement('figcaption');cap.textContent='Photo '+(i+1);
+      const b=document.createElement('button');b.type='button';b.className='btn btn-small btn-outline';b.textContent='Download';b.onclick=()=>downloadBlob(p.blob,p.name);
+      f.append(img,cap,b);el.thumbs.append(f);
     });
   }
   el.photoBtn.addEventListener('click', takePhoto);
@@ -569,161 +539,56 @@
       .replaceAll('{issue}', d.issue);
   }
 
-  async function saveClaim() {
-    if (!rec.active || rec.saving) return;
-    if (!el.subOrder.value.trim() && !window.confirm('Sub order number is missing. Save evidence now and enter it on Meesho later?')) { el.subOrder.focus(); return; }
-    if (rec.interrupted && !window.confirm('Camera disconnected. This recording is incomplete. Save the partial evidence anyway?')) return;
-    const missing = STEPS.filter((s) => !rec.taken[s.key]).map((s) => s.name);
-    if (missing.length && !window.confirm(`These photos are still missing: ${missing.join(', ')}. Save anyway?`)) return;
-
-    rec.saving = true; el.saveBtn.disabled = true; el.photoBtn.disabled = true; el.recordBtn.disabled = true;
-    setHint('Finishing video and saving evidence…');
-    el.saveBtn.textContent = 'Saving…';
-    try {
-    await stopRecorder();
-    const videoBlob = new Blob(rec.chunks, { type: rec.mime.split(';')[0] });
-    if (!videoBlob.size) { rec.saving=false; el.saveBtn.textContent='Stop & save'; resetRecordingUi(); toast('No video was recorded. Please record again.', 'err'); return; }
-    const date = rec.date;
-    const folderName = `${rec.awb}_${ymd(date)}`;
-    const deadline = new Date(date); deadline.setDate(deadline.getDate() + settings.deadline);
-    const d = {
-      awb: rec.awb, account: rec.account,
-      subOrder: cleanCode(el.subOrder.value), packetId: cleanCode(el.packetId.value) || 'NA',
-      state: el.state.value, issue: el.issue.value, received: el.received.value.trim(),
-    };
-    const description = fillTemplate(d).slice(0, 1000);
-    const videoName = `${rec.awb}_unboxing.${rec.ext}`;
-    const product = rec.taken.product ? [rec.taken.product] : [];
-    const waybill = rec.taken.waybill;
-    const extras = [rec.taken.packet, rec.taken['packet-id']].filter(Boolean);
-
-    const txt = [
-      'Saboot claim details',
-      `Account: ${d.account}`,
-      `Recorded: ${dmyhms(date)}`,
-      `Video: ${rec.quality.height}p, ${rec.quality.mbps} Mbps, ${rec.quality.fps} fps`,
-      `Claim deadline: ${pad(deadline.getDate())}-${pad(deadline.getMonth() + 1)}-${deadline.getFullYear()} (${settings.deadline} days)`,
-      '',
-      `Issue: ${d.issue}`,
-      `Sub Order Number: ${d.subOrder || '(not entered)'}`,
-      `AWB Number: ${d.awb}`,
-      `State of the packet: ${d.state}`,
-      `Packet ID: ${d.packetId}`,
-      `Image of product received: ${product.map((p) => p.name).join(', ') || '(not taken)'}`,
-      `Reverse Waybill: ${waybill ? waybill.name : '(not taken)'}`,
-      `Unpacking Video: ${videoName}`,
-      `Attachments: ${extras.map((p) => p.name).join(', ') || '-'}`,
-      '',
-      'Description:',
-      description,
-      '',
-    ].join('\r\n');
-    const txtBlob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
-
-    const files = [
-      { name: videoName, blob: videoBlob, use: 'Unpacking Video' },
-      ...product.map((p) => ({ name: p.name, blob: p.blob, use: 'Image of product received' })),
-      ...(waybill ? [{ name: waybill.name, blob: waybill.blob, use: 'Reverse Waybill' }] : []),
-      ...extras.map((p) => ({ name: p.name, blob: p.blob, use: 'Attachments' })),
-      { name: `${rec.awb}_claim.txt`, blob: txtBlob, use: 'All fields and the description' },
-    ];
-
-    let where = '';
-    let savedToFolder = false;
-    if (rootDir && folderState === 'granted') {
-      try {
-        const acc = await ensureDir(rootDir, safeName(d.account));
-        const returns = await ensureDir(acc, 'Returns');
-        const dir = await ensureDir(returns, folderName);
-        for (const f of files) await writeFile(dir, f.name, f.blob);
-        where = `${rootDir.name} / ${safeName(d.account)} / Returns / ${folderName}`;
-        savedToFolder = true;
-      } catch (err) {
-        console.error(err);
-        toast('Couldn’t save to the folder, sending files to Downloads', 'err');
+  async function saveClaim(){
+    if(!rec.active||rec.saving||rec.capturing)return;
+    rec.saving=true;updateButtons();el.saveBtn.textContent='Saving…';setHint('Finishing video…');
+    try{
+      if(!rec.finished){await stopRecorder();rec.finished=true;cancelAnimationFrame(rec.raf);clearInterval(rec.timer)}
+      const video=new Blob(rec.chunks,{type:rec.mime.split(';')[0]});
+      const files=[...(video.size?[{name:rec.awb+'_unboxing.'+rec.ext,blob:video,use:'Video'}]:[]),...Object.values(rec.taken).map(p=>({name:p.name,blob:p.blob,use:'Photo'}))];
+      if(!files.length)throw new Error('No video or photos captured');
+      const d={awb:rec.awb,account:rec.account};
+      let where='Download each file individually. Nothing is uploaded.';
+      if(rec.interrupted||!video.size)where+=' Warning: video incomplete or unavailable.';
+      let savedToFolder=false;
+      if(rootDir&&folderState==='granted'){
+        try{
+          const dir=await ensureDir(await ensureDir(await ensureDir(rootDir,safeName(rec.account)),'Returns'),rec.awb+'_'+ymd(rec.date)+'_'+rec.date.getTime());
+          for(const f of files)await writeFile(dir,f.name,f.blob);
+          savedToFolder=true;where='Saved in '+rootDir.name+'. You can also download each file separately.';
+        }catch(err){console.warn(err);where='Folder save failed. Download each file below.'}
       }
-    }
-    if (!savedToFolder) {
-      downloadBlob(await zipFiles(files), d.awb + '_claim.zip');
-      where = 'Downloads · check the ZIP, or click Download ZIP again if blocked';
-    }
-
-    const record = {
-      awb: d.awb, account: d.account, subOrder: d.subOrder, packetId: d.packetId,
-      issue: d.issue, state: d.state, received: d.received, description,
-      recordedYmd: ymd(date), recordedAt: date.toISOString(), incomplete: !!rec.interrupted || missing.length > 0,
-      files: files.map((f) => f.name), savedTo: savedToFolder ? 'folder' : 'downloads',
-      video: `${rec.quality.height}p ${rec.quality.mbps}Mbps ${rec.quality.fps}fps`,
-    };
-    saveLocalClaim(record);
-    saveClaimToCloud(record);
-    rec.saving = false;
-    el.saveBtn.textContent = 'Stop & save';
-    resetRecordingUi();
-    openKit(d, description, files, where);
-    void clearCheckpoint();
-    try { sound.done(); } catch (err) { console.warn(err); }
-    toast(savedToFolder ? `Saved ${rec.awb}` : 'ZIP prepared. Check Downloads.', 'ok');
-    refreshPendingCount();
-    } catch (err) {
-      console.error('Save failed', err);
-      rec.saving = false;
-      el.saveBtn.textContent = 'Retry save';
-      updateButtons();
-      setHint('Save failed. Your evidence is still in memory. Click Retry save; do not refresh.');
-      toast('Save failed: ' + (err.message || err.name || 'unknown error'), 'err');
-    }
+      rec.awaitingNext=true;
+      rec.saving=false;el.saveBtn.textContent='Stop & save';resetRecordingUi();
+      openKit(d,'',files,where);
+      if(savedToFolder)void clearCheckpoint();
+      else {recovered={awb:rec.awb,account:rec.account,at:rec.date.toISOString(),mime:rec.mime,ext:rec.ext,chunks:rec.chunks.slice(),photos:Object.values(rec.taken).map(({name,blob})=>({name,blob}))};const finalDraft=recovered;draftWrite=draftWrite.then(()=>idb.set('recovery-v3',finalDraft)).catch(()=>{});}
+      try{sound.done()}catch{}
+    }catch(err){console.error(err);rec.saving=false;el.saveBtn.textContent='Retry save';updateButtons();setHint('Save failed. Retry without refreshing.');toast(err.message,'err')}
   }
   el.saveBtn.addEventListener('click', saveClaim);
 
   // ---------- claim kit ----------
-  function openKit(d, description, files, where) {
-    el.kitSub.textContent = `AWB ${d.awb} · ${d.account}`;
-    el.kitPath.textContent = where;
-    const rows = [
-      ['Issue', d.issue],
-      ['Sub Order Number', d.subOrder],
-      ['AWB Number', d.awb],
-      ['State of the packet', d.state],
-      ['Packet ID', d.packetId],
-      ['Description', description],
-    ];
-    el.kitFields.innerHTML = '';
-    rows.forEach(([name, value]) => {
-      const box = document.createElement('div'); box.className = 'kit-field';
-      const n = document.createElement('div'); n.className = 'kit-field-name'; n.textContent = name;
-      const v = document.createElement('div'); v.className = 'kit-field-value' + (name === 'Description' ? ' is-long' : '');
-      v.textContent = value || '(empty, fill it on Meesho)';
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-small btn-outline'; b.textContent = 'Copy';
-      b.disabled = !value;
-      b.addEventListener('click', async () => {
-        try { await navigator.clipboard.writeText(value); box.classList.add('is-copied'); b.textContent = 'Copied'; }
-        catch (_) { toast('Couldn’t copy. Select the text instead.', 'err'); }
-      });
-      box.append(n, v, b);
-      if (name === 'Description') { const c = document.createElement('div'); c.className = 'kit-count'; c.textContent = `${value.length} / 1000 characters`; box.appendChild(c); }
-      el.kitFields.appendChild(box);
-    });
-    el.kitFiles.innerHTML = '';
-    files.forEach((f) => {
-      const li = document.createElement('li');
-      const n = document.createElement('span'); n.className = 'kit-file-name'; n.textContent = f.name;
-      const u = document.createElement('span'); u.className = 'kit-file-use'; u.textContent = f.use;
-      const z = document.createElement('span'); z.className = 'kit-file-size'; z.textContent = fmtSize(f.blob.size);
-      li.append(n, u, z); el.kitFiles.appendChild(li);
-    });
-    $('kitZip').onclick = async () => { try { $('kitZip').disabled=true; downloadBlob(await zipFiles(files), d.awb+'_claim.zip'); } catch (_) { toast('ZIP creation failed', 'err'); } finally { $('kitZip').disabled=false; } };
+  function openKit(d,description,files,where){
+    el.kitSub.textContent='AWB '+d.awb;el.kitPath.textContent=where;el.kitFiles.replaceChildren();
+    for(const f of files){
+      const li=document.createElement('li');const n=document.createElement('span');n.className='kit-file-name';n.textContent=f.name;
+      const z=document.createElement('span');z.className='kit-file-size';z.textContent=fmtSize(f.blob.size);
+      const b=document.createElement('button');b.className='btn btn-small btn-primary';b.type='button';b.textContent='Download';b.onclick=()=>{downloadBlob(f.blob,f.name);b.textContent='Download again'};
+      li.append(n,z,b);el.kitFiles.append(li);
+    }
     el.kit.showModal();
   }
-  function nextReturn() {
-    el.kit.close();
-    clearPhotos();
-    el.awb.value = ''; el.packetId.value = ''; el.subOrder.value = ''; el.received.value = '';
-    el.state.selectedIndex = 0; el.issue.selectedIndex = 0;
-    renderSteps(); updateButtons(); el.awb.focus();
+  async function nextReturn(){
+    if(!confirm('Have you saved or downloaded all the files you need?'))return;
+    await clearCheckpoint();recovered=null;$('recoveryBanner').hidden=true;rec.awaitingNext=false;rec.finished=false;
+    el.kit.close();clearPhotos();rec.chunks=[];el.awb.value='';renderSteps();updateButtons();el.awb.focus();
   }
-  el.kitClose.addEventListener('click', () => el.kit.close());
-  el.kitNext.addEventListener('click', nextReturn);
+  el.kitClose.addEventListener('click',()=>el.kit.close());
+  el.kitNext.addEventListener('click',nextReturn);
+  $('showFilesBtn')?.addEventListener('click',()=>{if(rec.awaitingNext&&!el.kit.open)el.kit.showModal()});
+  el.kit.addEventListener('close',()=>{const b=$('showFilesBtn');if(b)b.hidden=!rec.awaitingNext});
+  el.kit.addEventListener('cancel',()=>{const b=$('showFilesBtn');if(b)b.hidden=!rec.awaitingNext});
 
   // ---------- claims list (cloud records + this computer's folder) ----------
   let claimFilter = 'pending';
@@ -1115,12 +980,12 @@
       while(Date.now()<end && cameraLive()&&!rec.active){
         const found=await detector.detect(el.video);
         const value=found.map(x=>x.rawValue.trim()).find(v=>/^[A-Za-z0-9-]{6,40}$/.test(v));
-        if(value){el.awb.value=value;updateButtons();toast('Barcode read. Please verify the AWB.','ok');return}
+        if(value){el.awb.value=value;updateButtons();await startRecording();return}
         await new Promise(r=>setTimeout(r,300));
       }
       toast('Barcode not found. Type or scan using a USB scanner.','err');
     }catch{toast('Barcode scanning unavailable. Enter AWB manually.','err')}
-    finally{btn.textContent='Scan barcode';btn.disabled=rec.active}
+    finally{btn.textContent='Scan barcode';btn.disabled=rec.active||!!rec.awaitingNext}
   });
   // Standards-compliant ZIP (stored, no recompression or modification of evidence).
   async function zipFiles(files){
@@ -1179,7 +1044,7 @@
   }
   async function clearCheckpoint(){await draftWrite;try{await idb.set('recovery-v3',null)}catch{}}
   async function checkRecovery(){try{recovered=await idb.get('recovery-v3');if(recovered?.chunks?.length||recovered?.photos?.length)$('recoveryBanner').hidden=false}catch{}}
-  $('recoverBtn').onclick=async()=>{if(!recovered)return;try{const files=[...recovered.photos];if(recovered.chunks.length)files.push({name:recovered.awb+'_partial.'+recovered.ext,blob:new Blob(recovered.chunks,{type:recovered.mime.split(';')[0]})});files.push({name:'RECOVERY_README.txt',blob:new Blob(['Interrupted evidence. Video may be incomplete or unplayable. Account: '+recovered.account+' AWB: '+recovered.awb+' Started: '+recovered.at])});downloadBlob(await zipFiles(files),recovered.awb+'_recovery.zip');toast('Recovery ZIP prepared. Verify before discarding the draft.','ok')}catch{toast('Recovery download failed','err')}};
+  $('recoverBtn').onclick=()=>{if(!recovered)return;const files=[...(recovered.photos||[]).map(p=>({...p,use:'Photo'}))];if(recovered.chunks.length)files.unshift({name:recovered.awb+'_recovered.'+recovered.ext,blob:new Blob(recovered.chunks,{type:recovered.mime.split(';')[0]}),use:'Video'});rec.awaitingNext=true;openKit({awb:recovered.awb},'',files,'Recovered evidence. Download each file and verify video playback.');};
   $('discardRecovery').onclick=async()=>{if(!confirm('Discard recovered draft? Make sure you downloaded any needed files.'))return;await clearCheckpoint();recovered=null;$('recoveryBanner').hidden=true};
   async function renderAnalytics(){
     const {list}=await collectClaims();const account=$('analyticsAccount'),previous=account.value;
