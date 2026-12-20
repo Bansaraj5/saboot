@@ -343,7 +343,7 @@
     const c = canvas.getContext('2d');
     c.drawImage(v, 0, 0, w, h);
     const fs = Math.max(14, Math.round(h / 30)), padY = Math.round(fs * 0.55);
-    const line1 = `AWB ${awb}   |   ${account}   |   ${dmyhms(new Date())}`;
+    const line1 = `AWB ${awb}   |   ${account ? `${account}   |   ` : ''}${dmyhms(new Date())}`;
     const line2 = packetId ? `Packet ID ${packetId}` : '';
     const barH = (line2 ? fs * 2.5 : fs * 1.4) + padY;
     c.fillStyle = 'rgba(20, 27, 46, 0.62)';
@@ -430,8 +430,8 @@
     const canvas = el.canvas;
     const q = settings.quality;
     rec.quality = { ...q };
-    drawFrame(canvas, rec.awb, rec.account, '', q.height);
-    const loop = () => { drawFrame(canvas, rec.awb, rec.account, '', q.height); rec.raf = requestAnimationFrame(loop); };
+    drawFrame(canvas, rec.awb, '', '', q.height);
+    const loop = () => { drawFrame(canvas, rec.awb, '', '', q.height); rec.raf = requestAnimationFrame(loop); };
     rec.raf = requestAnimationFrame(loop);
     let out;
     try {
@@ -449,7 +449,7 @@
     el.camera.classList.add('is-recording');
     el.recBadge.hidden = false;
     el.stamp.hidden = false; el.stampAwb.textContent = rec.awb;
-    el.stampMeta.textContent = `${rec.account} · ${pad(rec.date.getDate())}-${pad(rec.date.getMonth() + 1)}-${rec.date.getFullYear()}`;
+    el.stampMeta.textContent = `${pad(rec.date.getDate())}-${pad(rec.date.getMonth() + 1)}-${rec.date.getFullYear()}`;
     // restart the stamp animation
     el.stamp.style.animation = 'none'; void el.stamp.offsetWidth; el.stamp.style.animation = '';
     el.recordBtn.classList.add('is-recording'); el.recordBtnText.textContent = 'Stop recording';
