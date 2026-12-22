@@ -213,6 +213,15 @@
             <span class="field-label">Camera</span>
             <select id="cameraSelect"><option value="">Turn on the camera first</option></select>
           </label>
+          <label class="field">
+            <span class="field-label">Anti-flicker / lighting</span>
+            <select id="antiFlickerSelect">
+              <option value="50-50">50 Hz · 1/50 s (India, recommended)</option>
+              <option value="50-100">50 Hz · 1/100 s (bright light)</option>
+              <option value="auto">Auto exposure (camera default)</option>
+            </select>
+          </label>
+          <p class="setting-text">50 Hz modes request 25 FPS and a compatible physical shutter speed. Check brightness in the preview. If shutter control is unavailable, select 50 Hz anti-flicker in your camera software. Fixed shutter may need more light.</p>
           <label class="switch"><input type="checkbox" id="soundToggle" checked><span class="switch-track"></span>Click sounds</label>
         </div>
 
@@ -246,6 +255,7 @@
               <select id="fpsSelect">
                 <option value="15">15 fps (smaller)</option>
                 <option value="24">24 fps</option>
+                <option value="25">25 fps (50 Hz lighting)</option>
                 <option value="30">30 fps (smoother)</option>
               </select>
             </label>
