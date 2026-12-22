@@ -13,14 +13,14 @@
     'Received: {received}. The packet was {state}. ' +
     'The complete unboxing video with the Packet ID visible is attached. Kindly approve the claim.';
   const MIME_CHOICES = [
-    'video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4',
+    'video/mp4;codecs=avc1', 'video/mp4', 'video/mp4;codecs=avc1.420028',
     'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm',
   ];
   const FS_SUPPORTED = 'showDirectoryPicker' in window;
   const PRESETS = {
     small: { height: 480, mbps: 0.6, fps: 24 },
-    standard: { height: 720, mbps: 1.5, fps: 30 },
-    high: { height: 1080, mbps: 3, fps: 30 },
+    standard: { height: 720, mbps: 2.5, fps: 30 },
+    high: { height: 1080, mbps: 4.5, fps: 30 },
   };
 
   // ---------- dom ----------
@@ -75,8 +75,11 @@
     };
   }
   function normQuality(q) {
-    const d = { preset: 'standard', ...PRESETS.standard };
+    const d = { preset: 'high', ...PRESETS.high };
     if (!q || typeof q !== 'object') return d;
+    // Upgrade only unchanged legacy presets; preserve custom and small-file preferences.
+    if (q.preset === 'standard' && Number(q.height) === 720 && Number(q.mbps) === 1.5 && Number(q.fps) === 30) return { ...d };
+    if (q.preset === 'high' && Number(q.height) === 1080 && Number(q.mbps) === 3 && Number(q.fps) === 30) return { ...d };
     const height = [480, 720, 1080].includes(Number(q.height)) ? Number(q.height) : d.height;
     const mbps = Math.min(5, Math.max(0.3, Number(q.mbps) || d.mbps));
     const fps = [15, 24, 30].includes(Number(q.fps)) ? Number(q.fps) : d.fps;
@@ -164,6 +167,7 @@
   // ---------- tabs ----------
   let currentView = 'record';
   function showView(name) {
+    if (name !== 'record' && rec.active && !rec.finished) { toast('Keep the camera view open until the video is stopped.', 'err'); return; }
     currentView = name;
     if(name!=='record') document.body.classList.remove('focus-mode');
     el.tabs.forEach((t) => { const on = t.dataset.view === name; t.classList.toggle('is-active', on); t.setAttribute('aria-selected', on); });
@@ -283,41 +287,139 @@
   }
 
   // ---------- camera ----------
-  let stream = null;
+  let stream = null, cameraOpening = false, focusBusy = false, opticsMessage = '';
+  const cameraTrack = () => stream?.getVideoTracks()[0];
+  function getCameraCapabilities(track) {
+    try { return track?.getCapabilities?.() || {}; } catch (_) { return {}; }
+  }
+  function getCameraSettings(track) {
+    try { return track?.getSettings?.() || {}; } catch (_) { return {}; }
+  }
+  function hasMode(caps, key, mode) {
+    return Array.isArray(caps[key]) && caps[key].includes(mode);
+  }
+  async function applyOptics(track, mode) {
+    const caps = getCameraCapabilities(track);
+    if (!track?.applyConstraints) return false;
+    const advanced = [];
+    if (mode && hasMode(caps, 'focusMode', mode)) advanced.push({ focusMode: mode });
+    if (hasMode(caps, 'exposureMode', 'continuous')) advanced.push({ exposureMode: 'continuous' });
+    if (hasMode(caps, 'whiteBalanceMode', 'continuous')) advanced.push({ whiteBalanceMode: 'continuous' });
+    if (!advanced.length) return false;
+    // Preserve negotiated capture preferences and unrelated camera constraints.
+    const base = { ...(track.getConstraints?.() || {}) };
+    const opticalKeys = ['focusMode', 'exposureMode', 'whiteBalanceMode'];
+    opticalKeys.forEach(key => delete base[key]);
+    base.advanced = (base.advanced || []).map(option => {
+      const copy = { ...option }; opticalKeys.forEach(key => delete copy[key]); return copy;
+    }).filter(option => Object.keys(option).length);
+    await track.applyConstraints({ ...base, advanced: [...base.advanced, ...advanced] });
+    return true;
+  }
+  const cameraLive = () => !!(stream && stream.active && cameraTrack()?.readyState !== 'ended' && el.video.readyState >= 2 && el.video.videoWidth && el.video.videoHeight);
+  function updateCameraStatus() {
+    const track = cameraTrack(), live = cameraLive();
+    const caps = getCameraCapabilities(track), s = getCameraSettings(track);
+    const status = $('cameraQualityStatus'), btn = $('refocusBtn');
+    if (btn) {
+      btn.disabled = !live || focusBusy || cameraOpening || (rec.active && !rec.finished);
+      btn.textContent = focusBusy ? 'Focusing…' : 'Refocus camera';
+    }
+    if (status) {
+      const dim = live ? el.video.videoWidth + ' × ' + el.video.videoHeight : '';
+      const fps = Number(s.frameRate) > 0 ? ' · ' + Math.round(s.frameRate) + ' FPS camera' : '';
+      const fallback = live && Math.min(el.video.videoWidth, el.video.videoHeight) < settings.quality.height ? ' · Camera resolution below selected recording quality' : '';
+      status.textContent = live ? dim + fps + ' · ' + (opticsMessage || (hasMode(caps,'focusMode','continuous') ? 'Continuous autofocus available' : 'Focus managed by camera/driver')) + fallback : (cameraOpening ? 'Starting camera…' : 'Camera off');
+    }
+    const q = rec.active && rec.quality ? rec.quality : settings.quality;
+    if (live) {
+      const actual = rec.active && rec.outputWidth ? { width: rec.outputWidth, height: rec.outputHeight } : recordingDimensions(el.video.videoWidth, el.video.videoHeight, q.height);
+      $('hudQuality').textContent = actual.width + ' × ' + actual.height + ' / ≤' + q.fps + ' FPS';
+      if (!rec.active) $('liveSize').textContent = 'CAM · ' + el.video.videoWidth + ' × ' + el.video.videoHeight;
+    }
+  }
+  async function configureAutomaticOptics(track) {
+    const caps = getCameraCapabilities(track);
+    const continuous = hasMode(caps, 'focusMode', 'continuous');
+    try {
+      await applyOptics(track, continuous ? 'continuous' : null);
+      if (track !== cameraTrack()) return;
+      opticsMessage = continuous ? (getCameraSettings(track).focusMode === 'continuous' ? 'Continuous autofocus enabled' : 'Continuous autofocus requested') : 'Focus managed by camera/driver';
+    } catch (_) {
+      if (track === cameraTrack()) opticsMessage = 'Auto focus controlled by camera/driver';
+    }
+  }
+  async function refocusCamera() {
+    if (!cameraLive() || focusBusy || cameraOpening || (rec.active && !rec.finished)) return;
+    const track = cameraTrack(), caps = getCameraCapabilities(track);
+    const single = hasMode(caps, 'focusMode', 'single-shot'), continuous = hasMode(caps, 'focusMode', 'continuous');
+    if (!single && !continuous) {
+      toast('This camera does not expose focus controls. Move the label back slightly, improve lighting, or use the camera app to focus.', 'err');
+      return;
+    }
+    focusBusy = true; updateCameraStatus(); updateButtons();
+    try {
+      if (single) {
+        await applyOptics(track, 'single-shot');
+        await new Promise(resolve => setTimeout(resolve, 900));
+      }
+      if (continuous && track === cameraTrack()) await applyOptics(track, 'continuous');
+      if (track === cameraTrack()) {
+        opticsMessage = continuous ? (getCameraSettings(track).focusMode === 'continuous' ? 'Continuous autofocus enabled' : 'Continuous autofocus requested') : 'Single-shot autofocus requested';
+        toast('Focus requested. Check that the label is sharp before recording.');
+      }
+    } catch (_) { toast('Camera focus could not be changed. Adjust the camera or move the parcel.', 'err'); }
+    finally { focusBusy = false; updateCameraStatus(); updateButtons(); }
+  }
   async function startCamera(deviceId) {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (cameraOpening || focusBusy || rec.active) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
       el.cameraEmptyText.textContent = 'This browser can’t open the camera. Open Saboot in Chrome from its https link.';
       return;
     }
-    stopCamera();
-    const video = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
-    if (deviceId) video.deviceId = { exact: deviceId };
+    cameraOpening = true; opticsMessage = '';
+    stopCamera(); el.cameraEmpty.hidden = false; el.cameraStartBtn.disabled = true; el.cameraSelect.disabled = true;
+    updateCameraStatus(); updateButtons();
+    const preferred = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    const video = deviceId ? { ...preferred, deviceId: { exact: deviceId } } : preferred;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      try { stream = await navigator.mediaDevices.getUserMedia({ video, audio: false }); }
+      catch (err) {
+        if (!deviceId || !['NotFoundError', 'OverconstrainedError'].includes(err?.name)) throw err;
+        stream = await navigator.mediaDevices.getUserMedia({ video: preferred, audio: false });
+      }
+      const track = cameraTrack();
+      if (!track) throw new Error('No active camera track');
+      track.addEventListener('ended', () => {
+        if (track !== cameraTrack()) return;
+        el.cameraEmpty.hidden = false;
+        el.cameraEmptyText.textContent = 'The camera disconnected. Check the cable or Iriun, then turn it on again.';
+        if (rec.active && !rec.finished) { rec.interrupted = true; toast('Camera disconnected. Stop & save, then verify playback.', 'err'); }
+        updateCameraStatus(); updateButtons();
+      });
+      el.video.srcObject = stream;
+      await el.video.play();
+      el.cameraEmpty.hidden = true;
+      const s = getCameraSettings(track);
+      if (s.deviceId) { settings.cameraId = s.deviceId; saveSettings(); }
+      await configureAutomaticOptics(track);
+      await fillCameraList(s.deviceId).catch(() => {});
+      if(currentView==='record'&&!rec.active&&!rec.awaitingNext)el.awb.focus();
     } catch (err) {
-      if (deviceId) { settings.cameraId = ''; saveSettings(); return startCamera(''); }
-      el.cameraEmptyText.textContent = err && err.name === 'NotAllowedError'
+      stopCamera(); el.cameraEmpty.hidden = false;
+      el.cameraEmptyText.textContent = err?.name === 'NotAllowedError'
         ? 'Camera access is blocked. Click the camera icon in the address bar, choose Allow, then try again.'
-        : 'No camera found. Plug in a USB webcam or start Iriun / iPhone camera, then try again.';
-      sound.error(); return;
+        : 'Could not start the camera. Check its connection and close other camera apps.';
+      sound.error();
+    } finally {
+      cameraOpening = false; el.cameraStartBtn.disabled = false; el.cameraSelect.disabled = false;
+      updateCameraStatus(); updateButtons();
     }
-    el.video.srcObject = stream;
-    await el.video.play().catch(() => {});
-    el.cameraEmpty.hidden = true;
-    const track = stream.getVideoTracks()[0];
-    const s = track.getSettings();
-    if (s.deviceId) { settings.cameraId = s.deviceId; saveSettings(); }
-    await fillCameraList(s.deviceId);
-    updateButtons();
-    if(currentView==='record'&&!rec.active&&!rec.awaitingNext)el.awb.focus();
-    track.addEventListener('ended', () => {
-      el.cameraEmpty.hidden = false;
-      el.cameraEmptyText.textContent = 'The camera disconnected. Check the cable or Iriun, then turn it on again.';
-      if (rec.active) { rec.interrupted = true; setHint('The camera stopped, so this video is incomplete. Stop & save, then record again.', true); }
-      updateButtons();
-    });
   }
-  function stopCamera() { if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; } }
+  function stopCamera() {
+    if (stream) { const old = stream; stream = null; old.getTracks().forEach(t => t.stop()); }
+    el.video.srcObject = null;
+  }
   async function fillCameraList(activeId) {
     const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
     el.cameraSelect.innerHTML = '';
@@ -328,20 +430,31 @@
   }
   el.cameraStartBtn.addEventListener('click', () => { if(rec.active) {toast('Save or cancel the interrupted recording first','err');return;} startCamera(settings.cameraId); });
   el.cameraSelect.addEventListener('change', () => {
-    if (rec.active) { toast('You can’t switch cameras while recording', 'err'); el.cameraSelect.value = settings.cameraId; return; }
+    if (rec.active || cameraOpening || focusBusy) { toast('Finish the current camera operation first', 'err'); el.cameraSelect.value = settings.cameraId; return; }
     settings.cameraId = el.cameraSelect.value; saveSettings(); startCamera(settings.cameraId);
   });
-  const cameraLive = () => !!(stream && stream.active && el.video.videoWidth);
+  $('refocusBtn')?.addEventListener('click', refocusCamera);
+  ['loadeddata', 'resize', 'playing'].forEach(event => el.video.addEventListener(event, () => { updateCameraStatus(); updateButtons(); }));
 
   // ---------- watermark drawing ----------
-  function drawFrame(canvas, awb, account, packetId, targetH) {
+  function recordingDimensions(width, height, target) {
+    // Keep the genuine aspect ratio for landscape or portrait cameras; never upscale.
+    const scale = target ? Math.min(1, target / Math.min(width, height)) : 1;
+    return { width: Math.max(2, Math.floor(width * scale / 2) * 2), height: Math.max(2, Math.floor(height * scale / 2) * 2) };
+  }
+  function drawFrame(canvas, awb, account, packetId, targetH, fixedSize) {
     const v = el.video;
-    let w = v.videoWidth, h = v.videoHeight;
-    if (targetH && h > targetH) { w = Math.round((w * targetH) / h / 2) * 2; h = targetH; }
+    const { width: w, height: h } = fixedSize || recordingDimensions(v.videoWidth, v.videoHeight, targetH);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    const c = canvas.getContext('2d');
-    c.drawImage(v, 0, 0, w, h);
+    const c = canvas.getContext('2d', { alpha: false });
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+    // Only resize native camera pixels. No sharpening, filters, or fabricated detail.
+    const scale = Math.min(1, w / v.videoWidth, h / v.videoHeight);
+    const dw = v.videoWidth * scale, dh = v.videoHeight * scale;
+    if (dw !== w || dh !== h) { c.fillStyle = '#000'; c.fillRect(0, 0, w, h); }
+    c.drawImage(v, (w - dw) / 2, (h - dh) / 2, dw, dh);
     const fs = Math.max(14, Math.round(h / 30)), padY = Math.round(fs * 0.55);
     const line1 = `AWB ${awb}   |   ${account ? `${account}   |   ` : ''}${dmyhms(new Date())}`;
     const line2 = packetId ? `Packet ID ${packetId}` : '';
@@ -365,16 +478,51 @@
     step: 0, taken: {},
   };
 
-  function pickMime() {
-    if (!window.MediaRecorder) return '';
-    for (const m of MIME_CHOICES) { if (MediaRecorder.isTypeSupported(m)) return m; }
-    return '';
+  function supportedMimes() {
+    if (!window.MediaRecorder) return [];
+    return MIME_CHOICES.filter(m => MediaRecorder.isTypeSupported(m));
+  }
+  function stopFrameLoop() {
+    const v = el.video;
+    if (rec.raf) {
+      if (rec.frameKind === 'video') v.cancelVideoFrameCallback?.(rec.raf);
+      else cancelAnimationFrame(rec.raf);
+    }
+    rec.raf = 0;
+  }
+  function startFrameLoop(canvas, q, size) {
+    const v = el.video;
+    rec.lastFrameAt = performance.now();
+    let lastMediaTime = -1, nextFrame = null;
+    const interval = 1000 / q.fps;
+    rec.frameKind = typeof v.requestVideoFrameCallback === 'function' && typeof v.cancelVideoFrameCallback === 'function' ? 'video' : 'raf';
+    const schedule = () => {
+      rec.raf = rec.frameKind === 'video' ? v.requestVideoFrameCallback(frame) : requestAnimationFrame(frame);
+    };
+    function frame(now, metadata) {
+      if (!rec.active || rec.finished || rec.recorder?.state === 'inactive') return;
+      const mt = metadata?.mediaTime ?? v.currentTime;
+      if (cameraLive() && mt !== lastMediaTime && (nextFrame === null || now + 2 >= nextFrame)) {
+        try {
+          drawFrame(canvas, rec.awb, '', '', q.height, size);
+          lastMediaTime = mt; rec.lastFrameAt = now;
+          nextFrame = nextFrame === null ? now + interval : Math.max(nextFrame + interval, now + 1);
+        } catch (_) {
+          rec.interrupted = true;
+          if (!rec.frameWarning) { rec.frameWarning = true; toast('Camera frame interrupted. Verify playback before submitting.', 'err'); }
+        }
+      }
+      schedule();
+    }
+    schedule();
   }
 
   function updateButtons() {
     const awbOk = cleanCode(el.awb.value).length >= 6;
-    $('scanBtn').disabled = rec.active || !!rec.awaitingNext;
-    el.recordBtn.disabled = rec.saving ? true : rec.active ? !!rec.finished || !!rec.capturing : !!rec.awaitingNext || !(cameraLive() && awbOk);
+    const cameraBusy = cameraOpening || focusBusy;
+    $('scanBtn').disabled = rec.active || !!rec.awaitingNext || cameraBusy;
+    updateCameraStatus();
+    el.recordBtn.disabled = rec.saving ? true : rec.active ? !!rec.finished || !!rec.capturing : !!rec.awaitingNext || cameraBusy || !(cameraLive() && awbOk);
     el.photoBtn.disabled = !!rec.saving || !rec.active || !cameraLive() || rec.capturing || rec.step>=STEPS.length;
     el.saveBtn.disabled = !rec.active || !!rec.saving || !!rec.capturing || takenCount()!==STEPS.length;
     el.awb.readOnly = rec.active || !!rec.awaitingNext;
@@ -410,14 +558,13 @@
   }
 
   async function startRecording() {
-    if (!cameraLive()) { toast('Turn on the camera first', 'err'); return; }
+    if (!cameraLive() || cameraOpening || focusBusy) { toast('Wait for the camera to be ready', 'err'); return; }
     const awb = cleanCode(el.awb.value);
     if (rec.active || rec.starting || rec.awaitingNext) return;
     if ($('recoveryBanner').hidden === false) {toast('Download or discard the recovered draft first','err');return;}
     if (awb.length < 6) { toast('That AWB looks too short', 'err'); return; }
-    rec.mime = pickMime();
-    if (!rec.mime) { toast('This browser can’t record video. Use Chrome.', 'err'); return; }
-    rec.ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const mimes = supportedMimes();
+    if (!mimes.length) { toast('This browser can’t record video. Use Chrome.', 'err'); return; }
     if (rec.awaitingNext) { toast('Download your files and click Next return first', 'err'); return; }
     clearPhotos();
     rec.finished=false;
@@ -428,21 +575,34 @@
     el.thumbs.innerHTML = '';
 
     const canvas = el.canvas;
-    const q = settings.quality;
-    rec.quality = { ...q };
-    drawFrame(canvas, rec.awb, '', '', q.height);
-    const loop = () => { drawFrame(canvas, rec.awb, '', '', q.height); rec.raf = requestAnimationFrame(loop); };
-    rec.raf = requestAnimationFrame(loop);
+    const q = { ...settings.quality };
+    const sourceFps = Number(getCameraSettings(cameraTrack()).frameRate);
+    if (sourceFps > 0) q.fps = Math.min(q.fps, sourceFps);
+    const size = recordingDimensions(el.video.videoWidth, el.video.videoHeight, q.height);
+    rec.quality = { ...q }; rec.outputWidth = size.width; rec.outputHeight = size.height;
+    rec.frameWarning = false;
     let out;
     try {
-      out = canvas.captureStream(q.fps);
-      rec.recorder = new MediaRecorder(out, { mimeType: rec.mime, videoBitsPerSecond: Math.round(q.mbps * 1_000_000) });
-    } catch (_) {
-      out?.getTracks().forEach(t=>t.stop()); cancelAnimationFrame(rec.raf); toast('Recording couldn’t start', 'err'); sound.error(); return;
+      drawFrame(canvas, rec.awb, '', '', q.height, size);
+      out = canvas.captureStream();
+    } catch (_) { toast('Recording couldn’t start', 'err'); sound.error(); return; }
+    rec.recorder = null;
+    // Some browser/encoder combinations reject a supported MIME at start; try the next real format.
+    for (const mime of mimes) {
+      try {
+        const recorder = new MediaRecorder(out, { mimeType: mime, videoBitsPerSecond: Math.round(q.mbps * 1_000_000) });
+        recorder.ondataavailable = e => { if (e.data?.size && recorder === rec.recorder) { rec.chunks.push(e.data); if(rec.chunks.length % 5 === 0) checkpoint(); } };
+        recorder.onerror = () => { if (recorder === rec.recorder && rec.active) { rec.interrupted = true; toast('Recorder reported an error. Stop & save, then verify playback.', 'err'); } };
+        recorder.start(1000);
+        rec.recorder = recorder;
+        rec.mime = recorder.mimeType || mime;
+        rec.ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+        break;
+      } catch (_) { /* try the next supported encoder */ }
     }
-    rec.recorder.ondataavailable = (e) => { if (e.data && e.data.size) {rec.chunks.push(e.data); if(rec.chunks.length%5===0) checkpoint();} };
-    try { rec.recorder.start(1000); } catch(err) { out.getTracks().forEach(t=>t.stop()); cancelAnimationFrame(rec.raf); toast('Recording could not start: '+err.message,'err'); return; }
-    rec.active = true; rec.startedAt = Date.now(); checkpoint();
+    if (!rec.recorder) { out.getTracks().forEach(t => t.stop()); toast('Recording could not start with the available encoders', 'err'); sound.error(); return; }
+    rec.active = true; rec.startedAt = Date.now();
+    startFrameLoop(canvas, q, size); checkpoint(); updateCameraStatus();
     rec.timer = setInterval(tick, 500); tick();
 
     try { sound.start(); } catch (_) {}
@@ -462,6 +622,10 @@
     const s = Math.floor((Date.now() - rec.startedAt) / 1000);
     el.recTime.textContent = `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
     $('liveSize').textContent = 'REC · ' + fmtSize(rec.chunks.reduce((n,c)=>n+c.size,0));
+    if (rec.active && !rec.finished && performance.now() - rec.lastFrameAt > 2000) {
+      rec.interrupted = true;
+      if (!rec.frameWarning) { rec.frameWarning = true; toast('Camera frames stalled. Keep this tab visible and verify the saved video.', 'err'); }
+    }
   }
 
   function stopRecorder() {
@@ -478,7 +642,7 @@
     rec.active = false;
     $('liveSize').textContent = 'Standby';
     rec.recorder?.stream?.getTracks().forEach(t=>t.stop());
-    cancelAnimationFrame(rec.raf); clearInterval(rec.timer);
+    stopFrameLoop(); clearInterval(rec.timer);
     el.camera.classList.remove('is-recording');
     el.recBadge.hidden = true; el.stamp.hidden = true;
     el.recordBtn.classList.remove('is-recording'); el.recordBtnText.textContent = 'Start recording';
@@ -499,7 +663,7 @@
     try{
       await stopRecorder();
       rec.finished=true;
-      cancelAnimationFrame(rec.raf);clearInterval(rec.timer);
+      stopFrameLoop();clearInterval(rec.timer);
       rec.recorder?.stream?.getTracks().forEach(t=>t.stop());
       el.camera.classList.remove('is-recording');el.recBadge.hidden=true;
       el.recordBtn.classList.remove('is-recording');el.recordBtnText.textContent='Video stopped';
@@ -576,7 +740,7 @@
     if(!rec.active||rec.saving||rec.capturing||takenCount()!==STEPS.length)return;
     rec.saving=true;updateButtons();el.saveBtn.textContent='Saving…';setHint('Finishing video…');
     try{
-      if(!rec.finished){await stopRecorder();rec.finished=true;cancelAnimationFrame(rec.raf);clearInterval(rec.timer);rec.recorder?.stream?.getTracks().forEach(t=>t.stop());el.recBadge.hidden=true;el.camera.classList.remove('is-recording');el.recordBtnText.textContent='Video stopped';}
+      if(!rec.finished){await stopRecorder();rec.finished=true;stopFrameLoop();clearInterval(rec.timer);rec.recorder?.stream?.getTracks().forEach(t=>t.stop());el.recBadge.hidden=true;el.camera.classList.remove('is-recording');el.recordBtnText.textContent='Video stopped';}
       const video=new Blob(rec.chunks,{type:rec.mime.split(';')[0]});
       if(!video.size)throw new Error('No unpacking video captured. Your photos are retained in recovery; refresh only after recovery is available.');
       const files=[...STEPS.map(s=>({...rec.taken[s.key],use:s.name})),{name:'Unpacking Video.'+rec.ext,blob:video,use:'Unpacking Video'}];
@@ -954,7 +1118,8 @@
     el.fpsSelect.value = String(q.fps);
     const mb = mbPerMin(q);
     el.qualityEstimate.textContent = `About ${mb} MB per minute`;
-    $('hudQuality').textContent=q.height+'P / '+q.fps+' FPS';
+    $('hudQuality').textContent=q.height+'P / ≤'+q.fps+' FPS';
+    updateCameraStatus();
     el.qualityChip.textContent = `${q.height}p · about ${mb} MB/min`;
   }
   function setQuality(next) {
@@ -987,6 +1152,10 @@
   }, true);
 
   window.addEventListener('beforeunload', (e) => { if (rec.active) { e.preventDefault(); e.returnValue = ''; } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && rec.active && !rec.finished) rec.interrupted = true;
+    else if (rec.active && !rec.finished && rec.interrupted) toast('Recording may have been interrupted in the background. Verify playback.', 'err');
+  });
 
   function editClaim(it){
     const dlg=$('claimDetailsDialog'), form=$('claimDetailsForm');
