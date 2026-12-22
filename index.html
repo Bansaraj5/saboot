@@ -56,7 +56,7 @@
         <div class="metric urgent"><span>Due within 3 days</span><strong id="statDue">0</strong><small>Includes overdue</small></div>
         <div class="metric complete"><span>Filed claims</span><strong id="statFiled">0</strong><small>Ticket submitted</small></div>
       </div>
-      <div class="stage-card"><div class="stage-head"><div><span class="eyebrow">01 / CAMERA</span><h2>Optical Capture</h2></div><div class="hud-actions"><span id="liveSize" class="privacy-pill">Standby</span><button class="btn btn-small btn-outline" id="focusBtn" type="button">Focus mode</button></div></div>
+      <div class="stage-card"><div class="stage-head"><div><span class="eyebrow">01 / CAMERA</span><h2>Optical Capture</h2></div><div class="hud-actions"><span id="liveSize" class="privacy-pill">Standby</span><button class="btn btn-small btn-outline" id="refocusBtn" type="button" disabled title="Request optical autofocus before recording">Refocus camera</button><button class="btn btn-small btn-outline" id="focusBtn" type="button">Focus mode</button></div></div>
         <div class="camera" id="camera">
           <video id="video" playsinline muted></video>
           <canvas id="canvas" hidden></canvas>
@@ -75,6 +75,7 @@
           <div class="flash" id="flash"></div><div class="hud-overlay" aria-hidden="true"><i></i><i></i><i></i><i></i><span>CAM 01 / EVIDENCE</span><span id="hudQuality">720P</span></div>
         </div>
 
+        <p class="quality-note" id="cameraQualityStatus" role="status">Camera off. Turn it on to see actual resolution and autofocus support.</p>
         <div class="dock">
           <label class="awb-field">
             <span class="awb-label">Reverse AWB</span>
@@ -220,11 +221,11 @@
             <h2 class="card-title">Video quality</h2>
             <span class="quality-estimate" id="qualityEstimate"></span>
           </div>
-          <p class="setting-text">Higher quality looks sharper but makes bigger files. If Meesho rejects a video as too large, choose a smaller setting.</p>
+          <p class="setting-text">Choose High for readable labels and clearer evidence, or Standard for smaller uploads. Quality is limited by the camera’s actual resolution and focus. Higher bitrate makes larger files.</p>
           <div class="preset-row" role="radiogroup" aria-label="Quality preset" id="presetRow">
             <button class="preset" type="button" role="radio" data-preset="small"><strong>Small</strong><span>480p · smallest files</span></button>
-            <button class="preset" type="button" role="radio" data-preset="standard"><strong>Standard</strong><span>720p · recommended</span></button>
-            <button class="preset" type="button" role="radio" data-preset="high"><strong>High</strong><span>1080p · sharpest</span></button>
+            <button class="preset" type="button" role="radio" data-preset="standard"><strong>Standard</strong><span>720p · balanced</span></button>
+            <button class="preset" type="button" role="radio" data-preset="high"><strong>High</strong><span>1080p · recommended</span></button>
             <button class="preset" type="button" role="radio" data-preset="custom"><strong>Custom</strong><span>Set it yourself</span></button>
           </div>
           <div class="quality-controls">
