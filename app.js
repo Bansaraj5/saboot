@@ -19,8 +19,8 @@
   const FS_SUPPORTED = 'showDirectoryPicker' in window;
   const PRESETS = {
     small: { height: 480, mbps: 0.6, fps: 24 },
-    standard: { height: 720, mbps: 2.5, fps: 30 },
-    high: { height: 1080, mbps: 4.5, fps: 30 },
+    standard: { height: 720, mbps: 2.5, fps: 25 },
+    high: { height: 1080, mbps: 4.5, fps: 25 },
   };
 
   // ---------- dom ----------
@@ -68,6 +68,7 @@
       accounts: Array.isArray(s.accounts) && s.accounts.length ? s.accounts : ['Account 1'],
       current: s.current || null,
       cameraId: s.cameraId || '',
+      antiFlicker: ['50-100','auto'].includes(s.antiFlicker) ? s.antiFlicker : '50-50',
       sound: s.sound !== false,
       deadline: Number(s.deadline) > 0 ? Number(s.deadline) : 7,
       template: typeof s.template === 'string' && s.template.trim() ? s.template : DEFAULT_TEMPLATE,
@@ -80,9 +81,11 @@
     // Upgrade only unchanged legacy presets; preserve custom and small-file preferences.
     if (q.preset === 'standard' && Number(q.height) === 720 && Number(q.mbps) === 1.5 && Number(q.fps) === 30) return { ...d };
     if (q.preset === 'high' && Number(q.height) === 1080 && Number(q.mbps) === 3 && Number(q.fps) === 30) return { ...d };
+    if (q.preset === 'high' && Number(q.height) === 1080 && Number(q.mbps) === 4.5 && Number(q.fps) === 30) return { ...d };
+    if (q.preset === 'standard' && Number(q.height) === 720 && Number(q.mbps) === 2.5 && Number(q.fps) === 30) return { preset: 'standard', ...PRESETS.standard };
     const height = [480, 720, 1080].includes(Number(q.height)) ? Number(q.height) : d.height;
     const mbps = Math.min(5, Math.max(0.3, Number(q.mbps) || d.mbps));
-    const fps = [15, 24, 30].includes(Number(q.fps)) ? Number(q.fps) : d.fps;
+    const fps = [15, 24, 25, 30].includes(Number(q.fps)) ? Number(q.fps) : d.fps;
     const preset = ['small', 'standard', 'high', 'custom'].includes(q.preset) ? q.preset : 'custom';
     return { preset, height, mbps: Math.round(mbps * 10) / 10, fps };
   }
@@ -287,7 +290,7 @@
   }
 
   // ---------- camera ----------
-  let stream = null, cameraOpening = false, focusBusy = false, opticsMessage = '';
+  let stream = null, cameraOpening = false, focusBusy = false, opticsMessage = '', flickerMessage = '';
   const cameraTrack = () => stream?.getVideoTracks()[0];
   function getCameraCapabilities(track) {
     try { return track?.getCapabilities?.() || {}; } catch (_) { return {}; }
@@ -298,29 +301,67 @@
   function hasMode(caps, key, mode) {
     return Array.isArray(caps[key]) && caps[key].includes(mode);
   }
-  async function applyOptics(track, mode) {
+  function exposureTarget(lightingMode) {
+    // Image Capture API exposureTime is in units of 100 microseconds.
+    return lightingMode === '50-50' ? 200 : lightingMode === '50-100' ? 100 : null;
+  }
+  function canSetExposure(caps, target) {
+    const range = caps.exposureTime;
+    if (target === null || !hasMode(caps, 'exposureMode', 'manual') || !(hasMode(caps, 'exposureMode', 'continuous') || hasMode(caps, 'exposureMode', 'single-shot')) || !range || !Number.isFinite(range.min) || !Number.isFinite(range.max)) return false;
+    if (target < range.min || target > range.max) return false;
+    const step = Number(range.step);
+    if (step > 0) {
+      const nearest = range.min + Math.round((target - range.min) / step) * step;
+      if (Math.abs(nearest - target) > Math.max(1, target * 0.01)) return false;
+    }
+    return true;
+  }
+  function getRecordingFps(quality, lightingMode, sourceFps) {
+    const requested = lightingMode === 'auto' ? quality.fps : Math.min(25, quality.fps);
+    return Number(sourceFps) > 0 ? Math.min(requested, Number(sourceFps)) : requested;
+  }
+  async function applyOptics(track, mode, lightingMode = settings.antiFlicker) {
     const caps = getCameraCapabilities(track);
-    if (!track?.applyConstraints) return false;
+    const target = exposureTarget(lightingMode);
+    if (!track?.applyConstraints) return target === null ? 'Auto exposure' : '50 Hz shutter control unavailable; use camera anti-flicker setting';
     const advanced = [];
     if (mode && hasMode(caps, 'focusMode', mode)) advanced.push({ focusMode: mode });
-    if (hasMode(caps, 'exposureMode', 'continuous')) advanced.push({ exposureMode: 'continuous' });
     if (hasMode(caps, 'whiteBalanceMode', 'continuous')) advanced.push({ whiteBalanceMode: 'continuous' });
-    if (!advanced.length) return false;
-    // Preserve negotiated capture preferences and unrelated camera constraints.
+    // Preserve video quality preferences and other unrelated camera constraints.
     const base = { ...(track.getConstraints?.() || {}) };
-    const opticalKeys = ['focusMode', 'exposureMode', 'whiteBalanceMode'];
+    const opticalKeys = ['focusMode', 'exposureMode', 'exposureTime', 'whiteBalanceMode'];
     opticalKeys.forEach(key => delete base[key]);
     base.advanced = (base.advanced || []).map(option => {
       const copy = { ...option }; opticalKeys.forEach(key => delete copy[key]); return copy;
     }).filter(option => Object.keys(option).length);
-    await track.applyConstraints({ ...base, advanced: [...base.advanced, ...advanced] });
-    return true;
+    const apply = async (options) => {
+      await track.applyConstraints({ ...base, advanced: [...base.advanced, ...options] });
+    };
+    const auto = [...advanced];
+    if (hasMode(caps, 'exposureMode', 'continuous')) auto.push({ exposureMode: 'continuous' });
+    else if (hasMode(caps, 'exposureMode', 'single-shot')) auto.push({ exposureMode: 'single-shot' });
+    if (canSetExposure(caps, target)) {
+      try {
+        await apply([...advanced, { exposureMode: 'manual', exposureTime: target }]);
+        const active = getCameraSettings(track);
+        // Advanced constraints may be silently ignored, so verify against actual camera settings.
+        if (active.exposureMode === 'manual' && Number.isFinite(active.exposureTime) && Math.abs(active.exposureTime - target) <= Math.max(1, target * 0.01)) {
+          return '50 Hz shutter verified · 1/' + (target === 200 ? '50' : '100') + ' s (check brightness)';
+        }
+      } catch (_) { /* incompatible hardware: return to automatic exposure */ }
+    }
+    // An unsupported or unverified fixed shutter must not leave the camera underexposed.
+    await apply(auto);
+    const active = getCameraSettings(track);
+    if (target === null) return active.exposureMode === 'continuous' ? 'Auto exposure' : 'Exposure managed by camera/driver';
+    return '50 Hz shutter not verified · use 50 Hz anti-flicker in camera app/driver';
   }
   const cameraLive = () => !!(stream && stream.active && cameraTrack()?.readyState !== 'ended' && el.video.readyState >= 2 && el.video.videoWidth && el.video.videoHeight);
   function updateCameraStatus() {
     const track = cameraTrack(), live = cameraLive();
     const caps = getCameraCapabilities(track), s = getCameraSettings(track);
-    const status = $('cameraQualityStatus'), btn = $('refocusBtn');
+    const status = $('cameraQualityStatus'), btn = $('refocusBtn'), lighting = $('antiFlickerSelect');
+    if (lighting) { lighting.value = settings.antiFlicker; lighting.disabled = cameraOpening || focusBusy || rec.active; }
     if (btn) {
       btn.disabled = !live || focusBusy || cameraOpening || (rec.active && !rec.finished);
       btn.textContent = focusBusy ? 'Focusing…' : 'Refocus camera';
@@ -329,12 +370,13 @@
       const dim = live ? el.video.videoWidth + ' × ' + el.video.videoHeight : '';
       const fps = Number(s.frameRate) > 0 ? ' · ' + Math.round(s.frameRate) + ' FPS camera' : '';
       const fallback = live && Math.min(el.video.videoWidth, el.video.videoHeight) < settings.quality.height ? ' · Camera resolution below selected recording quality' : '';
-      status.textContent = live ? dim + fps + ' · ' + (opticsMessage || (hasMode(caps,'focusMode','continuous') ? 'Continuous autofocus available' : 'Focus managed by camera/driver')) + fallback : (cameraOpening ? 'Starting camera…' : 'Camera off');
+      status.textContent = live ? dim + fps + ' · ' + (opticsMessage || (hasMode(caps,'focusMode','continuous') ? 'Continuous autofocus available' : 'Focus managed by camera/driver')) + (flickerMessage ? ' · ' + flickerMessage : '') + fallback : (cameraOpening ? 'Starting camera…' : 'Camera off');
     }
     const q = rec.active && rec.quality ? rec.quality : settings.quality;
     if (live) {
       const actual = rec.active && rec.outputWidth ? { width: rec.outputWidth, height: rec.outputHeight } : recordingDimensions(el.video.videoWidth, el.video.videoHeight, q.height);
-      $('hudQuality').textContent = actual.width + ' × ' + actual.height + ' / ≤' + q.fps + ' FPS';
+      const actualFPS = rec.active ? q.fps : getRecordingFps(q, settings.antiFlicker, s.frameRate);
+      $('hudQuality').textContent = actual.width + ' × ' + actual.height + ' / ≤' + Math.round(actualFPS) + ' FPS';
       if (!rec.active) $('liveSize').textContent = 'CAM · ' + el.video.videoWidth + ' × ' + el.video.videoHeight;
     }
   }
@@ -342,11 +384,12 @@
     const caps = getCameraCapabilities(track);
     const continuous = hasMode(caps, 'focusMode', 'continuous');
     try {
-      await applyOptics(track, continuous ? 'continuous' : null);
+      const result = await applyOptics(track, continuous ? 'continuous' : null);
       if (track !== cameraTrack()) return;
+      flickerMessage = result;
       opticsMessage = continuous ? (getCameraSettings(track).focusMode === 'continuous' ? 'Continuous autofocus enabled' : 'Continuous autofocus requested') : 'Focus managed by camera/driver';
     } catch (_) {
-      if (track === cameraTrack()) opticsMessage = 'Auto focus controlled by camera/driver';
+      if (track === cameraTrack()) { opticsMessage = 'Focus controlled by camera/driver'; flickerMessage = 'Camera exposure control unavailable'; }
     }
   }
   async function refocusCamera() {
@@ -360,10 +403,10 @@
     focusBusy = true; updateCameraStatus(); updateButtons();
     try {
       if (single) {
-        await applyOptics(track, 'single-shot');
+        flickerMessage = await applyOptics(track, 'single-shot');
         await new Promise(resolve => setTimeout(resolve, 900));
       }
-      if (continuous && track === cameraTrack()) await applyOptics(track, 'continuous');
+      if (continuous && track === cameraTrack()) flickerMessage = await applyOptics(track, 'continuous');
       if (track === cameraTrack()) {
         opticsMessage = continuous ? (getCameraSettings(track).focusMode === 'continuous' ? 'Continuous autofocus enabled' : 'Continuous autofocus requested') : 'Single-shot autofocus requested';
         toast('Focus requested. Check that the label is sharp before recording.');
@@ -377,10 +420,11 @@
       el.cameraEmptyText.textContent = 'This browser can’t open the camera. Open Saboot in Chrome from its https link.';
       return;
     }
-    cameraOpening = true; opticsMessage = '';
+    cameraOpening = true; opticsMessage = ''; flickerMessage = '';
     stopCamera(); el.cameraEmpty.hidden = false; el.cameraStartBtn.disabled = true; el.cameraSelect.disabled = true;
     updateCameraStatus(); updateButtons();
-    const preferred = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+    const preferredFPS = settings.antiFlicker === 'auto' ? Math.max(25, settings.quality.fps) : 25;
+    const preferred = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: preferredFPS } };
     const video = deviceId ? { ...preferred, deviceId: { exact: deviceId } } : preferred;
     try {
       try { stream = await navigator.mediaDevices.getUserMedia({ video, audio: false }); }
@@ -434,6 +478,12 @@
     settings.cameraId = el.cameraSelect.value; saveSettings(); startCamera(settings.cameraId);
   });
   $('refocusBtn')?.addEventListener('click', refocusCamera);
+  $('antiFlickerSelect')?.addEventListener('change', async (event) => {
+    if (rec.active || cameraOpening || focusBusy) { updateCameraStatus(); return; }
+    if (!['50-50','50-100','auto'].includes(event.target.value)) return;
+    settings.antiFlicker = event.target.value; saveSettings(); updateCameraStatus();
+    if (cameraLive()) await startCamera(settings.cameraId);
+  });
   ['loadeddata', 'resize', 'playing'].forEach(event => el.video.addEventListener(event, () => { updateCameraStatus(); updateButtons(); }));
 
   // ---------- watermark drawing ----------
@@ -494,7 +544,7 @@
     const v = el.video;
     rec.lastFrameAt = performance.now();
     let lastMediaTime = -1, nextFrame = null;
-    const interval = 1000 / q.fps;
+    const interval = 1 / q.fps;
     rec.frameKind = typeof v.requestVideoFrameCallback === 'function' && typeof v.cancelVideoFrameCallback === 'function' ? 'video' : 'raf';
     const schedule = () => {
       rec.raf = rec.frameKind === 'video' ? v.requestVideoFrameCallback(frame) : requestAnimationFrame(frame);
@@ -502,11 +552,11 @@
     function frame(now, metadata) {
       if (!rec.active || rec.finished || rec.recorder?.state === 'inactive') return;
       const mt = metadata?.mediaTime ?? v.currentTime;
-      if (cameraLive() && mt !== lastMediaTime && (nextFrame === null || now + 2 >= nextFrame)) {
+      if (cameraLive() && mt !== lastMediaTime && (nextFrame === null || mt + 0.002 >= nextFrame)) {
         try {
           drawFrame(canvas, rec.awb, '', '', q.height, size);
           lastMediaTime = mt; rec.lastFrameAt = now;
-          nextFrame = nextFrame === null ? now + interval : Math.max(nextFrame + interval, now + 1);
+          nextFrame = nextFrame === null ? mt + interval : Math.max(nextFrame + interval, mt + 0.001);
         } catch (_) {
           rec.interrupted = true;
           if (!rec.frameWarning) { rec.frameWarning = true; toast('Camera frame interrupted. Verify playback before submitting.', 'err'); }
@@ -577,7 +627,7 @@
     const canvas = el.canvas;
     const q = { ...settings.quality };
     const sourceFps = Number(getCameraSettings(cameraTrack()).frameRate);
-    if (sourceFps > 0) q.fps = Math.min(q.fps, sourceFps);
+    q.fps = getRecordingFps(q, settings.antiFlicker, sourceFps);
     const size = recordingDimensions(el.video.videoWidth, el.video.videoHeight, q.height);
     rec.quality = { ...q }; rec.outputWidth = size.width; rec.outputHeight = size.height;
     rec.frameWarning = false;
